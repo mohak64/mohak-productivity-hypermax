@@ -1,4 +1,5 @@
 // Window helpers for the Raycast script commands in this folder.
+// Maximizing uses macOS's native Window -> Fill when available (see docs/window-hotkeys.md).
 //
 //   osascript -l JavaScript window-tools.js move laptop    front window -> built-in display, maximized above the Dock
 //   osascript -l JavaScript window-tools.js move monitor   front window -> external display, maximized above the Dock
@@ -64,9 +65,27 @@ function isFullScreen(win) {
   try { return win.attributes.byName('AXFullScreen').value() === true; } catch (e) { return false; }
 }
 
+function frameOf(win) {
+  try { return JSON.stringify([win.position(), win.size()]); } catch (e) { return ''; }
+}
+
+// Toggle macOS full screen and wait until the animation has really finished: the flag has
+// flipped AND the frame has stopped changing. A fixed delay is not enough. Chrome takes well
+// over a second to leave full screen and then macOS restores its old frame, which would undo
+// any resize done before that.
+// Returns a FRESH window reference: entering/leaving full screen adds or removes helper windows
+// (Chrome has 4 in full screen, 1 outside), so the old index-based reference can go stale.
 function setFullScreen(win, on) {
   win.attributes.byName('AXFullScreen').value = on;
-  delay(0.9); // let the macOS full-screen animation finish
+  let last = '', stable = 0, cur = win;
+  for (let i = 0; i < 40 && stable < 3; i++) { // up to ~6 s
+    delay(0.15);
+    try { cur = frontWindow().win; } catch (e) { continue; }
+    const f = frameOf(cur);
+    stable = (isFullScreen(cur) === on && f !== '' && f === last) ? stable + 1 : 0;
+    last = f;
+  }
+  return cur;
 }
 
 function screenOf(win, all) {
@@ -76,13 +95,78 @@ function screenOf(win, all) {
 }
 
 // Fill the screen's width, from just below its menu bar down to just above the Dock.
+// macOS, not our maths, decides the final limits, and asking for even 1pt more than it allows
+// makes some apps (Chrome) get shrunk AND shifted. Some apps (Chrome again) also apply a resize
+// a moment later, so every check waits briefly before reading back.
+//  1. put the window at the screen's top-left; macOS moves it below the menu bar -> real top
+//  2. ask for the ideal height down to the Dock, wait, read back:
+//       - accepted exactly                    -> done
+//       - top unchanged but height trimmed    -> macOS's limit; use it
+//       - window shifted (Chrome's reaction)  -> ask for 1pt less and try again
 function maximizeAboveDock(win, scr, inset) {
+  const near = (a, b) => Math.abs(a - b) <= 1;
   win.position = [scr.x, scr.top];
-  const [, actualTop] = win.position(); // macOS pushes it below the menu bar if there is one
-  const height = scr.top + scr.h - actualTop - inset;
-  win.size = [scr.w, height];
-  win.position = [scr.x, actualTop];
-  return [scr.w, height];
+  delay(0.1);
+  const [, top] = win.position();
+  let cand = scr.top + scr.h - inset - top;
+  let w = scr.w, h = cand;
+  for (let i = 0; i < 12; i++) {
+    win.position = [scr.x, top];
+    win.size = [scr.w, cand];
+    win.position = [scr.x, top];
+    delay(0.2);
+    const [x1, y1] = win.position(), [w1, h1] = win.size();
+    w = w1; h = h1;
+    if (near(x1, scr.x) && near(y1, top) && near(h1, cand)) break; // accepted
+    if (near(x1, scr.x) && near(y1, top) && h1 < cand) { cand = h1; continue; } // trimmed: re-apply to settle
+    cand -= 1; // shifted: we asked for too much
+  }
+  return [w, h];
+}
+
+// Wait until the window's frame stops changing (apps like Chrome resize asynchronously,
+// especially after crossing between a Retina and a non-Retina display).
+function waitStable(win, maxSeconds) {
+  let last = '', stable = 0;
+  for (let i = 0; i < maxSeconds / 0.1 && stable < 2; i++) {
+    delay(0.1);
+    const f = frameOf(win);
+    stable = (f !== '' && f === last) ? stable + 1 : 0;
+    last = f;
+  }
+}
+
+// Preferred maximize: macOS's own Window -> Fill (macOS 15+, shortcut fn+ctrl+F). It fills the
+// screen the window is on, keeps the Dock and menu bar visible, and every app respects it
+// (Chrome included, which fights manual Accessibility resizes). Returns false if the front
+// app's Window menu has no enabled "Fill" item, so the caller can fall back.
+function fillViaMenu(proc) {
+  try {
+    const item = proc.menuBars[0].menuBarItems.byName('Window').menus[0].menuItems.byName('Fill');
+    if (!item.exists() || !item.enabled()) return false;
+    item.click();
+    return true;
+  } catch (e) { return false; }
+}
+
+// Maximize above the Dock on the screen the window is on: native Fill if possible, else manual.
+function fill(proc, win, scr, inset) {
+  if (fillViaMenu(proc)) {
+    waitStable(win, 1.5);
+    const [w, h] = win.size();
+    return [w, h];
+  }
+  return maximizeAboveDock(win, scr, inset);
+}
+
+// Move the window onto another display first (smaller than the screen, centred), let it
+// settle there, then maximize. Maximizing straight across displays leaves Chrome short.
+function moveTo(proc, win, scr, inset) {
+  const w = Math.round(scr.w * 0.8), h = Math.round((scr.h - inset) * 0.8);
+  win.size = [Math.min(w, win.size()[0]), Math.min(h, win.size()[1])];
+  win.position = [Math.round(scr.x + (scr.w - w) / 2), Math.round(scr.top + (scr.h - h) / 2)];
+  waitStable(win, 1.5);
+  return fill(proc, win, scr, inset);
 }
 
 function isMaximizedAboveDock(win, scr, inset) {
@@ -95,14 +179,16 @@ function run(argv) {
   const [cmd, arg] = argv;
   const all = screens();
   const inset = dockInset(all);
-  const { proc, win } = frontWindow();
+  const front = frontWindow();
+  const proc = front.proc;
+  let win = front.win;
   const app = proc.name();
 
   if (cmd === 'move') {
     const target = arg === 'laptop' ? all.find(s => s.builtin) : all.find(s => !s.builtin);
     if (!target) return 'No ' + arg + ' display connected';
-    if (isFullScreen(win)) setFullScreen(win, false);
-    const [w, h] = maximizeAboveDock(win, target, inset);
+    if (isFullScreen(win)) win = setFullScreen(win, false);
+    const [w, h] = screenOf(win, all) === target ? fill(proc, win, target, inset) : moveTo(proc, win, target, inset);
     return app + ' -> ' + target.name + ' (' + w + 'x' + h + ')';
   }
 
@@ -113,17 +199,17 @@ function run(argv) {
   }
 
   if (cmd === 'size' && arg === 'dock') {
-    if (isFullScreen(win)) setFullScreen(win, false);
+    if (isFullScreen(win)) win = setFullScreen(win, false);
     const scr = screenOf(win, all);
-    const [w, h] = maximizeAboveDock(win, scr, inset);
+    const [w, h] = fill(proc, win, scr, inset);
     return app + ' -> maximized above Dock on ' + scr.name + ' (' + w + 'x' + h + ')';
   }
 
   if (cmd === 'size') {
     if (isFullScreen(win)) {
-      setFullScreen(win, false);
+      win = setFullScreen(win, false);
       const scr = screenOf(win, all);
-      const [w, h] = maximizeAboveDock(win, scr, inset);
+      const [w, h] = fill(proc, win, scr, inset);
       return app + ' -> maximized above Dock on ' + scr.name + ' (' + w + 'x' + h + ')';
     }
     const scr = screenOf(win, all);
@@ -131,7 +217,7 @@ function run(argv) {
       setFullScreen(win, true);
       return app + ' -> full screen on ' + scr.name;
     }
-    const [w, h] = maximizeAboveDock(win, scr, inset);
+    const [w, h] = fill(proc, win, scr, inset);
     return app + ' -> maximized above Dock on ' + scr.name + ' (' + w + 'x' + h + ')';
   }
 

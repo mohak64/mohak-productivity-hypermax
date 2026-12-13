@@ -41,8 +41,11 @@ Every run reads the current state from scratch. Nothing about the displays is ha
 
 ### "Maximize above the Dock"
 
-1. Place the window at the screen's top-left. macOS pushes it below that screen's menu bar if there is one. Read the position back to get the real top.
-2. Height = screen bottom − real top − Dock inset. Width = screen width.
+**Main path: macOS's own Window → Fill** (macOS 15+, the same as 🌐⌃F). The script clicks *Fill* in the front app's Window menu through System Events, then waits until the window's frame stops changing. macOS fills the screen the window is on and keeps the menu bar and Dock clear, and every app accepts it.
+
+**Fallback** (only when the app's Window menu has no enabled *Fill* item: older macOS, a non-English menu, or an app without a standard Window menu): resize manually. Place the window at the top-left of the screen and read back the real top (below the menu bar). Then ask for the height down to the Dock and read back, stepping down 1pt if the app shifts the window.
+
+**Moving between screens:** first move the window onto the target screen (centred, smaller than the screen), wait for its frame to settle, then Fill. Filling straight across a Retina ↔ non-Retina boundary in one step settles unreliably.
 
 **Dock inset:** the largest bottom inset any screen reports. The Dock only reserves space on the screen it's currently on, and it moves to whichever screen you hover at the bottom of. If no screen reports one, it falls back to `tilesize + 14` from `defaults read com.apple.dock`. If the Dock auto-hides, the inset is 0.
 
@@ -57,7 +60,9 @@ Every run reads the current state from scratch. Nothing about the displays is ha
 3. **"Laptop" ≠ `screens[0]`.** `screens[0]` is whichever display has the menu bar, and that may be the external monitor (common in an office setup). The built-in panel is found with `CGDisplayIsBuiltin`.
 4. **`windows[0]` isn't always the real window.** In full screen, Electron apps (Paradev, VS Code, Slack…) expose a 33-pt title-bar window first. The script picks the window whose `AXMain` is true, falling back to the largest.
 5. **The menu bar on a secondary display** isn't reflected in its `visibleFrame`, but macOS still keeps windows 30 pt below the top. Reading the position back after placing the window handles this without guessing.
-6. **⌃↑ / ⌃↓ belong to Mission Control / App Exposé** by default. The system shortcut wins, so it has to be turned off (symbolic hotkeys 32–35; see `setup/install-window-hotkeys.sh`).
+6. **Chrome fights manual resizes.** Asking for even 1pt more height than macOS allows above the Dock makes Chrome shrink *and* shift the window (gaps at the top and right). Chrome also applies resizes a moment later and keeps odd widths. Several rounds of read-back and step-down logic still gave random sizes. The reliable fix was to stop calculating and use macOS's native **Window → Fill**, which Chrome handles correctly. (Suggested by Mohak, who already used 🌐⌃F.)
+7. **Leaving full screen removes helper windows.** In full screen Chrome has 4 windows (the real one is the 4th); afterwards it has 1. A reference saved before the switch goes stale ("Can't get object"), so the script looks up the main window again after every full-screen change, and waits until the flag has flipped *and* the frame has stopped moving.
+8. **⌃↑ / ⌃↓ belong to Mission Control / App Exposé** by default. The system shortcut wins, so it has to be turned off (symbolic hotkeys 32–35; see `setup/install-window-hotkeys.sh`).
 
 ## Permissions
 
@@ -75,10 +80,12 @@ osascript -l JavaScript -e 'const p=Application("System Events").processes.whose
   JSON.stringify(p.windows().map(w=>[w.position(),w.size(),w.attributes.byName("AXFullScreen").value()]))'
 ```
 
-Expected on a 1512×982 laptop + 1920×1080 monitor with an 87-pt Dock: laptop maximize `1512×862` at y 33; monitor maximize `1920×962`; full screen `AXFullScreen: true`.
+Expected on a 1512×982 laptop + 1920×1080 monitor with the Dock (87pt) on the monitor: monitor maximize `1920×963` at y −68 (Chrome, Paradev; TextEdit 965); laptop maximize `1512×949` at y 33 (the Dock isn't on the laptop, so Fill uses the full height); full screen `AXFullScreen: true`. Test Chrome every time: it's the app most likely to break.
 
 ## Limits
 
 - Built for one external monitor. With two or more, "monitor" means the first non-built-in screen macOS lists.
 - An app with a minimum or maximum window size, or one that refuses Accessibility resizing, keeps its own limits.
 - A window in full screen lives in its own Space. The move commands take it out of full screen first.
+- Fill leaves room for the Dock only on the screen the Dock is currently on (macOS moves the Dock to whichever screen you summon it on). That's macOS's own behaviour.
+- The menu item is found by its English name, "Window" → "Fill". With macOS in another language the manual fallback is used.

@@ -5,7 +5,7 @@ description: Change or add window-management behaviour in this repo's Raycast wi
 
 # Extend the window hotkeys
 
-Read `docs/window-hotkeys.md` first. Its "Why it's built this way" section lists six traps that were each hit once already.
+Read `docs/window-hotkeys.md` first. Its "Why it's built this way" section lists the traps that were each hit once already.
 
 ## Rules
 
@@ -13,7 +13,8 @@ Read `docs/window-hotkeys.md` first. Its "Why it's built this way" section lists
 2. **Nothing hardcoded about displays.** Read everything from `screens()` / `dockInset()` on every run. The same scripts must work with any monitor, including different home and office monitors.
 3. **Find the laptop with `builtin`**, never with `screens[0]`.
 4. **Get windows through `frontWindow()`**, which picks the real window, not a full-screen title-bar helper.
-5. **Place, then read back.** macOS clamps positions below menu bars and above a visible Dock. Set the position, read it back, then size from the real value (see `maximizeAboveDock`).
+5. **Prefer native macOS window actions.** Maximize uses the Window → Fill menu item (`fillViaMenu`). The Window → Move & Resize submenu also has Halves (Left, Right, Top, Bottom), Quarters, Arrange and Return to Previous Size. For snapping, click those menu items the same way instead of calculating frames: apps like Chrome fight manual resizes. Manual Accessibility resizing (`maximizeAboveDock`) is only a fallback. If you need it, place, read back, then size from the real values.
+6. **Wait for windows to settle.** Full-screen changes and cross-screen moves finish asynchronously. Use `waitStable` and look up the window again with `frontWindow()` afterwards.
 
 ## Adding a command
 
@@ -31,7 +32,7 @@ osascript -l JavaScript -e 'const p=Application("System Events").processes.whose
   JSON.stringify(p.windows().map(w=>[w.position(),w.size(),w.attributes.byName("AXFullScreen").value()]))'
 ```
 
-Also try an Electron app (VS Code, Slack) and a native one (Finder, Notes). They differ in full-screen window lists and resize clamping. Put any window you used for testing back where it was.
+Always test **Chrome** (it fights resizes), an Electron app (VS Code, Slack, Paradev) and a native one (TextEdit, Notes). They differ in full-screen window lists and resize clamping. Put any window you used for testing back where it was.
 
 Useful probes:
 
