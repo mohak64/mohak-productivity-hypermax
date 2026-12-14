@@ -252,6 +252,18 @@ class VoiceTrust(unittest.TestCase):
         self.assertFalse(b.voice_ok("voice", str(wav), "send")[0])  # judged and not the owner
 
 
+class Fixes1214(unittest.TestCase):
+    def test_no_learning_complaints(self):
+        acts = [{"action": "open_app", "app": "Google Chrome"}, {"action": "move_window", "target": "monitor"}]
+        self.assertFalse(learned.learnable("I can't see chrome on monitor", acts))
+        self.assertFalse(learned.learnable("permission granted", [{"action": "move_window", "target": "monitor"}]))
+        self.assertTrue(learned.learnable("open chrome on monitor", acts))
+
+    def test_smaller_centre(self):
+        self.assertEqual(fastpath.fast_plan("make it smaller", {}), [{"action": "window_size", "mode": "center"}])
+        self.assertEqual(fastpath.fast_plan("smaller centre", {}), [{"action": "window_size", "mode": "center"}])
+
+
 class Ambient(unittest.TestCase):
     """No "Jadoo": only the owner's clearly verified voice, never without a voiceprint or in a call."""
     def brain(self, verify_result, enrolled=True, always=True):

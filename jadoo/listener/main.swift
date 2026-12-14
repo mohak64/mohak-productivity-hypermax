@@ -20,6 +20,13 @@ let brainURL = URL(string: "http://127.0.0.1:\(ProcessInfo.processInfo.environme
 let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".jadoo")
 let silenceToEnd: TimeInterval = 0.8
 // Loose pre-filter ("Jadoo" anywhere in the phrase); the brain does the exact wake-word check.
+/// Jadoo's brain writes ~/.jadoo/speaking = epoch seconds until which it is talking.
+func jadooSpeaking(at t: Date) -> Bool {
+    guard let s = try? String(contentsOf: home.appendingPathComponent("speaking"), encoding: .utf8),
+          let until = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+    return t.timeIntervalSince1970 < until
+}
+
 let wakeHint = try! NSRegularExpression(pattern: #"\b(?:ja+\s?d(?:o+|u+|ue|ew)|judo)\b"#, options: [.caseInsensitive])
 
 func log(_ s: String) {
@@ -73,6 +80,7 @@ final class Listener: NSObject {
     private var timer: DispatchSourceTimer?
     private var peak: Float = 0
     private var lastLevelLog = Date()
+    private var phraseStart = Date.distantPast  // when the current phrase's first word was recognised
     var always = false  // brain: ambient listening on (owner's verified voice, no "Jadoo" needed)
     var mode = "command" { didSet { DispatchQueue.main.async { self.onMode?(self.mode) } } }
     var paused = false
@@ -160,7 +168,11 @@ final class Listener: NSObject {
             self.q.async {
                 if let r = result {
                     let text = r.bestTranscription.formattedString
-                    if text != self.transcript { self.transcript = text; self.lastChange = Date() }
+                    if text != self.transcript {
+                        if self.transcript.isEmpty { self.phraseStart = Date() }
+                        self.transcript = text; self.lastChange = Date()
+                    }
+                    if jadooSpeaking(at: self.phraseStart), self.mode != "confirming" { return }  // its own voice: don't show it
                     if self.chimed || self.pttActive || (self.mode == "command" && Date() < self.armedUntil) {
                         overlay?.set("listening", text, local: true)
                     }
@@ -203,6 +215,9 @@ final class Listener: NSObject {
         pttUtterance = false
         newTask()
         guard !text.isEmpty else { return }
+        // Started while Jadoo was talking: that's Jadoo's own voice through the speakers. Dropped here so
+        // it is never shown, sent or turned into a follow-up. (Confirming: the brain sorts answer from echo.)
+        if jadooSpeaking(at: phraseStart), mode != "confirming" { log("dropped a phrase heard while Jadoo was speaking"); return }
         let range = NSRange(text.startIndex..., in: text)
         var wake = wakeHint.firstMatch(in: text, range: range) != nil
         var outText = text

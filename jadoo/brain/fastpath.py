@@ -79,6 +79,8 @@ def app_first_plan(app: str, rest: str) -> list[dict] | None:
         return [{"action": "window_size", "mode": "full_screen", "app": app}]
     if re.fullmatch(r"(?:make (?:it )?)?(?:maximi[sz]e(?:d)?|max|fill(?: the)? screen|fill|big)", r):
         return [{"action": "window_size", "mode": "maximize", "app": app}]
+    if re.fullmatch(r"(?:make (?:it )?)?(?:smaller|small|normal(?: size)?|cent(?:er|re)(?:d| it)?|smaller (?:and )?cent(?:er|re))", r):
+        return [{"action": "window_size", "mode": "center", "app": app}]
     if r in ("close", "quit", "exit", "kill", "close it", "quit it"):
         return [{"action": "quit_app", "app": app}]
     if r in ("hide", "minimise", "minimize", "hide it"):
@@ -275,6 +277,11 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
             return [{"action": "move_window", "target": target}]
         app = resolve_app(spoken, running)
         return [{"action": "move_window", "target": target, "app": app}] if app else None
+
+    # make it smaller / centre it (front window)
+    if re.fullmatch(FILLER + r"(?:make (?:it|this|the window) )?(?:smaller|small|normal size|cent(?:er|re)(?: it)?"
+                    r"|smaller (?:and )?cent(?:er|re))", c):
+        return [{"action": "window_size", "mode": "center"}]
 
     # full screen [app] / make [app] full screen / maximize [app]
     m = re.fullmatch(FILLER + r"(?:make\s+)?(?:(.+?)\s+)?(full ?screen|maximi[sz]e(?:d)?|fill(?: the)? screen)"

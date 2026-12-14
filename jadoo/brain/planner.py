@@ -61,7 +61,8 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - move_window {target: monitor|laptop, app?}: move a window to the external monitor or the laptop screen
   (maximized). Without app it moves the frontmost window.
 - window_size {mode, app?}: full_screen = macOS full screen; maximize = fill the screen but keep the
-  Dock visible; left/right/top/bottom = that half of the window's current screen; top_left etc. =
+  Dock visible; center = smaller (2/3 of the screen) and centred ("make it smaller", "normal size",
+  "centre it"): never use agent_task for resizing; left/right/top/bottom = that half of the window's current screen; top_left etc. =
   quarters. To arrange several apps ("Slack on the left of the monitor, Chrome on the right") use
   move_window to the screen first, then window_size with the half, for each app.
 - menu_click {app, path}: click a menu item, path from the menu bar, e.g. Paradev settings =
@@ -123,7 +124,13 @@ the same app. When a window action names an app, always pass that app in "app".
 Use the recent history and the screen to resolve references: "it", "this", "that song", "the second
 one", "send that to X too", "play it" refer to what is on screen or what was just done.
 
-Rules: do exactly what was asked, nothing extra. Several steps are fine ("open Chrome and move it to the
+Rules: do exactly what was asked, nothing extra.
+quit_app only for an app the owner clearly NAMED. "close this …" / a misheard word ("close this bill") means
+the front window (press_keys cmd+w on the front app) or ask; never guess an app from a sound-alike name.
+"minimise" = hide_app (or cmd+m); if a window he wants to see is minimised, open_app + move_window restore it.
+If the recent history shows the same request was just done or a task for it is still running and he repeats
+it, it did not work for him: do it a DIFFERENT, more direct way (or ask one short question), never start a
+second identical agent_task. Several steps are fine ("open Chrome and move it to the
 monitor" = open_app then move_window with app). Never invent apps that do not exist.
 
 A single word that is not an app, contact or known command (speech recognition often turns noise or a

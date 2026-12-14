@@ -163,7 +163,7 @@ def window_size(mode: str, app: str | None = None) -> str:
           w.menuItems.byName('Move & Resize').menus[0].menuItems.byName(item).click(); return item; }"""
         _osascript(js, "JavaScript", proc, HALVES[mode])
         return f"{proc} -> {mode.replace('_', ' ')} half" if "_" not in mode else f"{proc} -> {mode.replace('_', ' ')}"
-    return _window_tools("size", {"full_screen": "full", "maximize": "dock"}[mode], "--process", proc)
+    return _window_tools("size", {"full_screen": "full", "maximize": "dock", "center": "center"}[mode], "--process", proc)
 
 
 def menu_click(app: str, path: list[str]) -> str:
@@ -322,6 +322,14 @@ def open_url(url: str) -> str:
 
 
 LAST_SAID = {"text": "", "at": 0.0}
+SPEAKING = Path.home() / ".jadoo" / "speaking"  # epoch until which Jadoo is talking: the listener drops what it hears
+
+
+def _speaking_until(t: float) -> None:
+    try:
+        SPEAKING.write_text(f"{t:.2f}")
+    except OSError:
+        pass
 
 
 VOICE_LEVEL = 0.20  # Jadoo always speaks at 20% of the Mac's maximum, whatever the system volume
@@ -362,17 +370,22 @@ def _speak(text: str) -> None:
                 wav = Path(tempfile.gettempdir()) / f"jadoo-say-{os.getpid()}.wav"
                 sf.write(str(wav), samples, sr)
                 LAST_SAID.update(at=time.time() + len(samples) / sr)  # echo window covers the speech
+                _speaking_until(time.time() + len(samples) / sr + 1)
                 subprocess.run(["afplay", "-v", f"{factor:.2f}", str(wav)], timeout=120)
+                _speaking_until(time.time() + 0.7)  # room echo / recogniser lag after the last word
                 wav.unlink(missing_ok=True)
                 return
             except Exception:
                 pass
+        _speaking_until(time.time() + 60)
         subprocess.run(["say", "-r", "210", f"[[volm {factor:.2f}]] {text}"], timeout=120)
+        _speaking_until(time.time() + 0.7)
 
 
 def say(text: str) -> str:
     """Speak quietly in Jadoo's own voice, without blocking the caller."""
     LAST_SAID.update(text=text, at=time.time())  # so the brain can ignore its own voice
+    _speaking_until(time.time() + 15)  # until the real length is known (model load + synthesis)
     threading.Thread(target=_speak, args=(text,), daemon=True).start()
     return f"said: {text}"
 

@@ -555,6 +555,9 @@ class Brain:
                     log(f"ambient: ignored a {len(rest.split())}-word phrase ({why})")
                     return {"ok": True, "mode": self.mode, "handled": False}
                 ambient_ok = True
+            if not rest and locals().get("resume_mode"):  # a bare "Jadoo" while dictating: keep dictating
+                self.mode, self.draft_only = locals()["resume_mode"]
+                return {"ok": True, "mode": self.mode, "handled": False}
             if not rest:  # just "Jadoo" then a pause: the listener treats the next phrase as the command
                 return {"ok": True, "mode": self.mode, "handled": False, "arm": ""}
 

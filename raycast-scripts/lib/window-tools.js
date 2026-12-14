@@ -191,6 +191,12 @@ function run(argv) {
   const proc = front.proc;
   let win = front.win;
   const app = proc.name();
+  // A minimized window still has a frame, so moving or resizing it "works" but nothing is seen
+  // (Jadoo once moved a minimized Chrome to the monitor 3 times). Bring it back first.
+  try {
+    const m = win.attributes.byName('AXMinimized');
+    if (m.value() === true) { m.value = false; delay(0.4); }
+  } catch (e) {}
 
   if (cmd === 'move') {
     const target = arg === 'laptop' ? all.find(s => s.builtin) : all.find(s => !s.builtin);
@@ -204,6 +210,19 @@ function run(argv) {
     if (isFullScreen(win)) return app + ' already full screen';
     setFullScreen(win, true);
     return app + ' -> full screen';
+  }
+
+  // A comfortable window: 2/3 of the screen, centred, on the window's current screen.
+  if (cmd === 'size' && arg === 'center') {
+    if (isFullScreen(win)) win = setFullScreen(win, false);
+    const scr = screenOf(win, all);
+    const usable = scr.h - inset - 25;  // below the menu bar, above the Dock
+    const w = Math.round(scr.w * 0.67), h = Math.round(usable * 0.75);
+    win.size = [w, h];
+    win.position = [Math.round(scr.x + (scr.w - w) / 2), Math.round(scr.top + 25 + (usable - h) / 2)];
+    waitStable(win, 1.0);
+    const [w1, h1] = win.size();
+    return app + ' -> centred on ' + scr.name + ' (' + w1 + 'x' + h1 + ')';
   }
 
   if (cmd === 'size' && arg === 'dock') {
@@ -229,5 +248,5 @@ function run(argv) {
     return app + ' -> maximized above Dock on ' + scr.name + ' (' + w + 'x' + h + ')';
   }
 
-  return 'Usage: window-tools.js move <laptop|monitor> | size <full|dock|toggle>';
+  return 'Usage: window-tools.js move <laptop|monitor> | size <full|dock|center|toggle>';
 }

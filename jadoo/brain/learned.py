@@ -26,6 +26,10 @@ CONTEXTUAL = re.compile(r"\b(this|that|these|those|it|its|here|there|same|again|
 # Actions whose arguments are one-off content.
 # press_keys: what a key does depends on what is focused at that moment (a misheard "Sachin" once
 # became "press Enter in Chrome" and was learned).
+# Complaints, corrections and chat ("I can't see chrome", "permission granted", "no, not that")
+# replan fine once but are not commands to replay forever.
+NOT_A_COMMAND = re.compile(r"\b(i|i'm|i am|my|me|can't|cannot|still|not|no|didn't|doesn't|try again|why|"
+                           r"permission|granted|perfect|thanks|thank you|ok|okay)\b", re.I)
 NOT_LEARNABLE = {"say", "type_text", "slack_message", "agent_task", "start_typing", "press_keys"}
 FUZZY = 0.92
 
@@ -72,6 +76,7 @@ def learnable(command: str, actions: list[dict]) -> bool:
     # a single word is too likely a mishearing to become a permanent shortcut (names taught with
     # "when I say …" are fine: that path uses remember(named=True) directly)
     return (bool(actions) and len(normalise(command).split()) >= 2 and not CONTEXTUAL.search(command)
+            and not NOT_A_COMMAND.search(command)
             and normalise(command) not in _load().get("_forgotten", {}).get("actions", [])
             and all(a.get("action") not in NOT_LEARNABLE for a in actions))
 
