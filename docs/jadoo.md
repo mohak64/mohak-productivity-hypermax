@@ -17,6 +17,8 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 | "Jadoo, open the second result" / "reply to the last message saying …" | the screen agent reads the window and does it | 2 |
 | "Jadoo, stop the music" / "pause" / "play" / "next" / "previous" / "louder" / "quieter" / "mute" | Spotify or Apple Music (whichever runs, or "Jadoo, Spotify, pause") and system volume, instantly | 0 |
 | "Jadoo, stop" | stops the agent / typing if one is running; otherwise pauses the music | — |
+| "Jadoo, when I say focus mode, close Slack and open Paradev on the monitor" | saves a **named shortcut**; "Jadoo, focus mode" runs all of it with no AI. "forget focus mode", "what shortcuts do you know" | learned |
+| any command Claude worked out before (same or nearly the same words) | **replayed with no AI** (~0.5 s instead of ~3 s) | learned |
 | when asked "… Confirm?": "confirm" / "no" | run / cancel the irreversible step | — |
 
 **Context:** every command that reaches Claude (tier 1 or the agent) comes with (a) a compact snapshot of the screen — front app, window title, browser tab title + URL, main visible controls/text (~0.5 s, no screenshot) — and (b) a rolling **10-minute memory** of what was said and done in every tier (`~/.jadoo/recent.json`, survives restarts). So "search this on YouTube", "now do the same for platinum", "go back to the page before", "send that to Ritesh too" work. Agent tasks within 10 minutes continue the same Claude session.
@@ -50,6 +52,7 @@ mic ─► Jadoo.app (Swift, menu bar)                       brain (Python, star
 | `jadoo/brain/actions.py` | the whitelisted actions (open, move, type, menu, keys, Slack draft, …) + `screen_snapshot()` |
 | `jadoo/brain/contacts.py` | `~/.jadoo/contacts.json` lookup (fuzzy, spoken aliases) |
 | `jadoo/brain/voice_lock.py` | enrollment, calibration, verification |
+| `jadoo/brain/learned.py` | learned shortcuts: automatic (from successful Claude plans) and named ("when I say …"), `~/.jadoo/learned.json` |
 | `setup/install-jadoo.sh` | venv + deps, builds Jadoo.app, LaunchAgent (starts at login) |
 
 Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voiceprint, model cache and the cached path to Paradev's prompt box.
@@ -69,7 +72,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 11. **Electron apps hide their content** from accessibility clients until asked: Jadoo.app sets `AXManualAccessibility` on every app as it comes to the front. CEF apps (Spotify) still expose almost nothing — the snapshot then has only the window title, and the agent uses screenshots.
 12. **Dictation that mentions "Jadoo"** used to be dropped (treated as a command that meant nothing); now it's typed.
 13. **Music drowned out commands**: with a song playing, "stop the music" was transcribed mixed with lyrics. Like Siri, Jadoo now ducks the volume to ~1/5 the moment it hears "Jadoo" and restores it when the phrase ends (before the command runs, so "louder" still works); media commands are tier 0 (~0.8 s). Spotify Free ignores play/skip while an ad plays.
-14. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
+14. **Learned shortcuts** (idea from [Atticus](https://github.com/SaarthurR/atticus-mac), MIT): a successful tier-1 plan is stored and replayed with no AI next time (3.2 s → 0.5 s). Never learned: commands with context words ("this", "it", "same", "again", "back"…, whose meaning depends on the screen or the last step) and plans with one-off content (messages, typed text, agent tasks). Two bugs found while testing: Jadoo's spoken "Saved. Say gold research" made the echo filter swallow the owner's next "gold research" (now it says only "Saved", and an echo must repeat nearly all of what Jadoo said); and a forgotten shortcut got re-learned when Claude re-planned it from the 10-minute memory (now forgotten names are blocked from auto-learning, and the memory records the forget).
+15. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
 
 ## Permissions
 

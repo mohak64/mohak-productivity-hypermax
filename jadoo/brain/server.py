@@ -30,6 +30,7 @@ from actions import LAST_SAID, front_process, mac_context, press_keys, process_n
 from agent import Agent
 from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
 from fastpath import fast_plan, split_app
+import learned
 from planner import Planner, PlannerError
 
 HOME = Path.home() / ".jadoo"
@@ -209,8 +210,13 @@ class Brain:
         said = LAST_SAID["text"].lower()
         if not said or time.time() - LAST_SAID["at"] > ECHO_WINDOW:
             return False
-        heard = strip_wake(text)[1].lower()
-        return said in heard or difflib.SequenceMatcher(None, said, heard).ratio() > 0.6
+        heard = strip_wake(text)[1].lower().strip(" .!?")
+        said = said.strip(" .!?")
+        # An echo repeats (nearly) ALL of what Jadoo said; a short command that shares a few words
+        # with it ("gold research" after "Saved, say gold research") is the owner speaking.
+        if len(heard) < 0.6 * len(said):
+            return False
+        return said in heard or difflib.SequenceMatcher(None, said, heard).ratio() > 0.75
 
     def handle(self, text: str, source: str, audio: str | None) -> dict:
         with self.lock:
@@ -334,6 +340,34 @@ class Brain:
             app_only, words = split_app(rest, ctx.get("running_apps", []))
             arm = app_only if app_only and not words.strip() else None  # "Jadoo, Paradev" + pause
             actions, how = fast_plan(rest, ctx), "fast"
+            teach = learned.TEACH.fullmatch(rest) if actions is None else None
+            if teach:  # "when I say focus mode, close Slack and open Paradev"
+                name, body = teach.group(1).strip(), teach.group(2).strip()
+                try:
+                    body_plan = fast_plan(body, ctx) or self.planner.plan(body, dict(ctx, recent=self.recent.text()))
+                except PlannerError as e:
+                    body_plan = []
+                body_plan = [a for a in body_plan if a["action"] != "say"]
+                if not body_plan:
+                    say("I couldn't work out those steps")
+                    return {"ok": False, "mode": self.mode, "handled": True, "error": "no plan for shortcut"}
+                learned.remember(name, body_plan, named=True)
+                self.recent.add(rest, f"saved shortcut {name!r}: {[a['action'] for a in body_plan]}")
+                log(f"shortcut saved: {name!r} -> {json.dumps(body_plan)}")
+                say("Saved")
+                return {"ok": True, "mode": self.mode, "handled": True, "results": [f"saved shortcut {name}"]}
+            if actions is None and learned.FORGET.fullmatch(rest):
+                name = learned.FORGET.fullmatch(rest).group(1)
+                gone = learned.forget(name)
+                self.recent.add(rest, f"forgot the shortcut {name!r}: it must not be run or recreated unless the owner teaches it again")
+                say("Forgotten" if gone else "I don't have that shortcut")
+                return {"ok": True, "mode": self.mode, "handled": True, "results": ["forgot" if gone else "not found"]}
+            if actions is None and learned.LIST.fullmatch(rest):
+                say(learned.listing())
+                return {"ok": True, "mode": self.mode, "handled": True, "results": [learned.listing()]}
+            hit = learned.lookup(rest) if actions is None else None
+            if hit:
+                actions, how = [dict(a) for a in hit[1]], f"learned ({hit[0]})"
             if actions is None:
                 how = "claude"
                 app, action_words = split_app(rest, ctx.get("running_apps", []))
@@ -392,6 +426,9 @@ class Brain:
             log(f"{rest!r} -> {json.dumps(actions)} via {how} in {time.time() - t0:.1f}s; results={results}; voice={score}")
             if actions and not any(a["action"] == "agent_task" for a in actions):
                 self.recent.add(rest, f"{how}: " + "; ".join(str(r) for r in results))
+            if (how == "claude" and self.mode == "command" and results and len(results) == len(actions)
+                    and not any(str(r).startswith("ERROR") for r in results) and learned.learnable(rest, actions)):
+                log(f"learned {learned.remember(rest, actions)!r} -> {[a['action'] for a in actions]}")
             out = {"ok": True, "mode": self.mode, "handled": True, "results": results,
                    "seconds": round(time.time() - t0, 1)}
             if arm and self.mode != "typing":
