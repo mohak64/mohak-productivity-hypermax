@@ -112,6 +112,8 @@ def plan_risk(a: dict, front_app: str) -> str | None:
     app = a.get("app") or front_app
     if a["action"] == "menu_click":
         label = " > ".join(a.get("path", []))
+        if label.lower().startswith("edit"):
+            return None  # Edit menu = editing text (Edit > Delete removes the selection), never crucial
         if RISKY_LABEL.search(label) or re.search(r"\b(move to trash|empty trash)\b", label, re.I):
             return f"choose {label} in {app}"
     if a["action"] == "press_keys":

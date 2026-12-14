@@ -27,10 +27,12 @@ HOME = Path.home() / ".jadoo"
 TOKEN = HOME / "confirm.json"
 PENDING = HOME / "pending-confirm.json"
 
+# Only the crucial, hard-to-undo things ask for "confirm" (the owner's rule, 2026-12-14): sending or
+# posting a message, deleting, money, and code/infra going live. Editing, archiving, approving,
+# discarding a draft etc. never ask.
 RISKY_LABEL = re.compile(
-    r"\b(send|submit|post|publish|delete|remove|discard|trash|archive|merge|approve|deploy|"
-    r"release|pay|purchase|buy|checkout|order|transfer|confirm|sign|accept|unsubscribe|leave|"
-    r"close account|revoke|rollback|restart|terminate|kick|ban)\b", re.I)
+    r"\b(send|send now|post|publish|submit|delete|trash|pay|purchase|buy|checkout|place order|transfer|"
+    r"merge|deploy)\b", re.I)
 MESSAGING_APPS = {"Slack", "WhatsApp", "Messages", "Mail", "Microsoft Teams", "Teams", "Discord",
                   "Telegram", "Signal", "Microsoft Outlook", "Outlook", "Spark"}
 ENTER_KEYS = {"return", "enter", "kp_enter", "keypad_enter"}
@@ -110,7 +112,9 @@ def risk(tool: str, args: dict, transcript: str) -> str | None:
     if name == "invoke_menu":
         path = args.get("path") or args.get("menu_path") or args.get("items") or []
         label = " > ".join(path) if isinstance(path, list) else str(path)
-        if RISKY_LABEL.search(label) or re.search(r"\b(move to trash|empty trash|quit)\b", label, re.I):
+        if label.lower().startswith("edit"):
+            return None  # Edit menu = editing text (Edit > Delete removes the selection), never crucial
+        if RISKY_LABEL.search(label) or re.search(r"\b(move to trash|empty trash)\b", label, re.I):
             return f"choose menu {label!r} in {app or 'the app'}"
         return None
     if name in ("click", "double_click", "browser_click", "browser_select"):

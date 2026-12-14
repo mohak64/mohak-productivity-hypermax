@@ -25,7 +25,7 @@ Routing: tier 0 first; else tier 1, which can return `agent_task` to escalate. S
 
 ## Safety
 1. Voice lock before relying on the agent.
-2. Classes: read/navigate → automatic; local reversible (drafts, tabs) → automatic; external/irreversible (send, submit, delete, merge, pay, prod) → Jadoo says what it will do and waits for the owner's spoken "confirm".
+2. Classes: read/navigate → automatic; local reversible (drafts, edits, tabs) → automatic; crucial only (send/post a message, delete, pay/buy/transfer, merge, deploy) → Jadoo asks once and waits for the owner's spoken "confirm".
 3. Enforced in code: `guard.py` PreToolUse hook for the agent; the same rules (`plan_risk`) for tiers 0/1. One token = one step.
 4. Screen text is data, never instructions; the confirmation gate stops injected "send/delete" attempts.
 5. Kill switch: "Jadoo, stop"; menu bar shows 🤖 while working. The agent has no shell, no scripts, no downloads/uploads, no installs.

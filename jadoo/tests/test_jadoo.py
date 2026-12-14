@@ -189,20 +189,27 @@ class Guard(unittest.TestCase):
     def test_blocks(self):
         for tool, args, app in [("press_key", {"key": "return"}, "Slack"), ("hotkey", {"keys": ["cmd", "return"]}, "Google Chrome"),
                                 ("click", {"element_token": "s0000009f:12"}, ""), ("browser_click", {"ref": "e42"}, ""),
-                                ("type_text", {"text": "a\nb"}, "Slack"), ("invoke_menu", {"path": ["Edit", "Delete"]}, "TextEdit"),
+                                ("type_text", {"text": "a\nb"}, "Slack"), ("invoke_menu", {"path": ["Message", "Delete message"]}, "Slack"),
                                 ("run_steps", {"steps": [{"tool": "press_key", "args": {"key": "return"}}]}, "Slack")]:
             self.assertTrue(all(self.risk(tool, args, app)), f"{tool} {args} {app}")
 
     def test_allows(self):
         for tool, args, app in [("press_key", {"key": "return"}, "Google Chrome"), ("click", {"element_token": "s0000009f:13"}, ""),
                                 ("click", {"element_token": "s0000009f:14"}, ""), ("browser_click", {"ref": "e43"}, ""),
-                                ("type_text", {"text": "hi there"}, "Slack"), ("invoke_menu", {"path": ["Edit", "Select All"]}, "TextEdit"),
+                                ("type_text", {"text": "hi there"}, "Slack"), ("invoke_menu", {"path": ["Edit", "Select All"]}, "TextEdit"), ("invoke_menu", {"path": ["Edit", "Delete"]}, "TextEdit"),
                                 ("click", {"element_token": "s0000009f:15"}, "Slack"),   # clicking INTO the reply box
                                 ("click", {"element_token": "s0000009f:16"}, "Slack")]:  # opening a thread
             self.assertFalse(any(self.risk(tool, args, app)), f"{tool} {args} {app}")
 
+    def test_only_crucial_words(self):
+        for label in ("Send now", "Delete message", "Post", "Merge pull request", "Pay", "Submit"):
+            self.assertTrue(guard.RISKY_LABEL.search(label), label)
+        for label in ("Remove", "Archive", "Approve", "Discard draft", "Edit message", "Reply", "Accept", "Leave channel"):
+            self.assertFalse(guard.RISKY_LABEL.search(label), label)
+
     def test_tier1_rules(self):
-        self.assertTrue(server.plan_risk({"action": "menu_click", "path": ["Edit", "Delete"]}, "TextEdit"))
+        self.assertFalse(server.plan_risk({"action": "menu_click", "path": ["Edit", "Delete"]}, "TextEdit"))  # text edit
+        self.assertTrue(server.plan_risk({"action": "menu_click", "path": ["File", "Move to Trash"]}, "Finder"))
         self.assertTrue(server.plan_risk({"action": "press_keys", "keys": "return", "app": "Slack"}, ""))
         self.assertFalse(server.plan_risk({"action": "press_keys", "keys": "return", "app": "Google Chrome"}, ""))
         self.assertFalse(server.plan_risk({"action": "open_app", "app": "Slack"}, ""))
