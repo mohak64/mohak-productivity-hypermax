@@ -368,7 +368,7 @@ def cx_issue(issue: str) -> str:
     if not i:
         raise RuntimeError(f"no unique Gold CX issue matching {issue!r} (say 'Jadoo, Gold CX' first)")
     team = contacts.load().get("slack_team", "")
-    channel = json.loads(CX_STATE.read_text()).get("channel", "C0B60774AQY")
+    channel = json.loads(CX_STATE.read_text())["channel"]  # written by the private gold-cx skill
     subprocess.run(["open", f"slack://channel?team={team}&id={channel}&message={i['ts']}&thread_ts={i['ts']}"],
                    check=True, timeout=20)
     _activate("Slack")
