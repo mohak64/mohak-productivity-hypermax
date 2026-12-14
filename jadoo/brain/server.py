@@ -27,10 +27,11 @@ import difflib
 import shutil
 import subprocess
 
-from actions import LAST_SAID, front_process, in_call, mac_context, press_keys, process_name, run_action, say, screen_snapshot, type_text
+from actions import LAST_SAID, front_process, in_call, restart_self, mac_context, press_keys, process_name, run_action, say, screen_snapshot, type_text
 from agent import Agent
 from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
 from fastpath import fast_plan, split_app
+import drafting
 import knowledge
 import learned
 from tasks import Tasks
@@ -44,7 +45,6 @@ ECHO_WINDOW = 10      # seconds after Jadoo speaks during which hearing the same
 SEND_WORDS = {"send", "send it", "send that", "enter", "press enter", "hit enter", "submit", "go", "send now",
               "bhej do", "bhejo", "bhej de", "bhej", "send kar do", "send karo"}
 STOP_WORDS = {"stop", "stop typing", "cancel", "done typing", "exit typing", "stop it"}
-CLEAR_WORDS = {"clear", "clear all", "clear it", "clear that", "delete all", "erase all"}
 CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do it", "go ahead", "yes go ahead",
                  "ok do it", "okay do it", "send it", "yes send it", "yes send", "approve", "proceed"}
 CANCEL_WORDS = {"no", "cancel", "stop", "dont", "do not", "no thanks", "abort", "never mind", "nevermind"}
@@ -146,6 +146,16 @@ def strip_wake(text: str) -> tuple[bool, str]:
     return True, text[last.end():].strip(" ,.!?")
 
 
+RESTART = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)[,\s]+)?(?:(?:ja+\s?d(?:o+|u+|ue|ew)|judo)[,\s]+)?(?:please\s+)?"
+                     r"(?:re-?start|reboot|reload)(?:\s+(?:yourself|(?:ja+\s?d(?:o+|u+|ue|ew)|judo)))?[\s.!?]*$", re.I)
+
+
+def asks_restart(text: str) -> bool:
+    """"Jadoo, restart" / "restart Jadoo" / "restart yourself": Jadoo's name (or "yourself") must be
+    in it, so dictating the word "restart" never restarts anything."""
+    return bool(RESTART.match(text)) and bool(WAKE.search(text) or re.search(r"\byourself\b", text, re.I))
+
+
 def wake_leads(text: str) -> bool:
     """"Jadoo …" at the start. While dictating, a sentence that only MENTIONS Jadoo midway
     ("…right now I have to say Jadoo Paradev") is dictation, not a command."""
@@ -164,6 +174,7 @@ class Brain:
         self.last_typing = 0.0         # typing mode ends by itself after TYPING_IDLE seconds
         self.typing_proc = ""          # the app typing mode types into (process name)
         self.last_typing_app = ""      # where the last prompt was dictated: "continue" goes back there
+        self.typed_stack: list[str] = []  # chunks typed this session, newest last ("scratch that" removes one)
         self.typed_tail = ("", 0.0)    # last chunk typed and when: continues a sentence in lower case
         self.draft_only = False        # Slack draft: only send/clear/stop, never type conversation
         self.lock = threading.Lock()   # one utterance at a time
@@ -423,6 +434,14 @@ class Brain:
                 else:
                     log(f"ignored own voice: {text!r}")
                     return {"ok": True, "mode": self.mode, "handled": False}
+            if source in ("voice", "text") and asks_restart(text):
+                ok, score = self.voice_ok(source, audio, text)
+                if ok:
+                    self.save_state()
+                    say("Restarting")
+                    log(f"restart asked by voice ({score})")
+                    restart_self()
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["restarting"]}
             if woke_stop(text) and (self.agent.running or self.agent_queue):
                 for tid, _, _ in self.agent_queue:
                     self.tasks.update(tid, "cancelled", "stopped by voice")
@@ -497,6 +516,11 @@ class Brain:
                 if woke and not self.draft_only and not wake_leads(text):
                     woke, rest = False, text.strip()  # mentions Jadoo midway: keep it as dictation
                 ok, score = self.voice_ok(source, audio, text)
+                edit = drafting.edit_plan(rest if woke else text)
+                if not ok and edit is not None and time.time() - self.owner_seen < TYPING_IDLE:
+                    # a one-word edit ("clear") is often too short to verify; editing (not sending) is
+                    # undoable, so it's trusted once the owner was verified during this typing session
+                    ok = True
                 if not ok:
                     log(f"ignored (voice mismatch {score}) in typing mode: {text!r}")
                     return {"ok": False, "mode": self.mode, "handled": False, "error": "voice not recognised"}
@@ -509,6 +533,7 @@ class Brain:
                     press_keys("return")
                     self.recent.add("send", f"sent what was typed in {self.typing_proc or 'the app'}")
                     self.typed_tail = ("", 0.0)
+                    self.typed_stack.clear()
                     if self.draft_only or self.typing_proc in MESSAGING_APPS:
                         self.mode = "command"  # a chat message is done once sent
                     # A prompt box (Paradev, Cursor…): stay in typing mode, so the next thing said is the
@@ -519,11 +544,29 @@ class Brain:
                     self.mode = "command"
                     log("typing: stopped")
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["stopped"]}
-                if lowered in CLEAR_WORDS:
-                    press_keys("cmd+a")
-                    press_keys("delete")
-                    log("typing: cleared")
-                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["cleared"]}
+                if edit is not None:
+                    done = []
+                    for k in edit:
+                        if k == ("scratch",):  # remove the last thing Jadoo typed
+                            if self.typed_stack:
+                                gone = self.typed_stack.pop()
+                                for _ in range(len(gone) + 1):
+                                    press_keys("delete")
+                                done.append(f"removed {gone!r}")
+                            else:
+                                press_keys("cmd+z")
+                                done.append("undo")
+                        elif k == ("polish",):
+                            done.append(run_action({"action": "polish_text"}))
+                            self.typed_stack.clear()
+                        else:
+                            press_keys(k)
+                            done.append(k)
+                    if edit == ["cmd+a", "delete"]:
+                        self.typed_stack.clear()
+                    self.typed_tail = (self.typed_stack[-1], time.time()) if self.typed_stack else ("", 0.0)
+                    log(f"typing: edit {drafting.normalise(rest if woke else text)!r} -> {done}")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": done}
                 if not woke:
                     if self.draft_only:
                         log("draft waiting for send/clear/stop; not typing conversation")
@@ -538,6 +581,7 @@ class Brain:
                         chunk = chunk[0].lower() + chunk[1:]  # the recogniser capitalises every phrase after a pause
                     type_text(chunk + " ")
                     self.typed_tail = (chunk, time.time())
+                    self.typed_stack.append(chunk)
                     self.recent.add("(dictation)", f"typed into {self.typing_proc}: {text.strip()[:120]!r}")
                     log(f"typed: {text!r}")
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["typed"]}
@@ -739,6 +783,7 @@ class Brain:
                         if a["action"] == "start_typing":
                             self.last_typing_app = a.get("app") or "Paradev"
                         self.typed_tail = ("", 0.0)
+                        self.typed_stack.clear()
                         self.mode = "typing"
                         self.last_typing = time.time()
                         # a Slack message with text is a ready draft (only send/edit); without text the

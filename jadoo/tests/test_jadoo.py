@@ -20,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "brain"))
 
 import contacts  # noqa: E402
+import drafting  # noqa: E402
 import fastpath  # noqa: E402
 import guard  # noqa: E402
 import learned  # noqa: E402
@@ -262,6 +263,24 @@ class Fixes1214(unittest.TestCase):
     def test_smaller_centre(self):
         self.assertEqual(fastpath.fast_plan("make it smaller", {}), [{"action": "window_size", "mode": "center"}])
         self.assertEqual(fastpath.fast_plan("smaller centre", {}), [{"action": "window_size", "mode": "center"}])
+
+
+class DraftEditing(unittest.TestCase):
+    def test_commands(self):
+        self.assertEqual(drafting.edit_plan("Clear clear"), ["cmd+a", "delete"])  # 14 Dec: was typed
+        self.assertEqual(drafting.edit_plan("delete the last three words"), ["option+delete"] * 3)
+        self.assertEqual(drafting.edit_plan("scratch that"), [("scratch",)])
+        self.assertEqual(drafting.edit_plan("new line"), ["shift+return"])
+
+    def test_dictation_is_not_a_command(self):
+        for s in ("Hi team I am taking leave today", "delete the file from the server", "clear the cache on prod"):
+            self.assertIsNone(drafting.edit_plan(s), s)
+
+    def test_restart(self):
+        for s in ("Jadoo restart", "Restart Jadoo", "restart yourself"):
+            self.assertTrue(server.asks_restart(s), s)
+        for s in ("restart", "we need to restart the server"):
+            self.assertFalse(server.asks_restart(s), s)
 
 
 class Clipboard(unittest.TestCase):

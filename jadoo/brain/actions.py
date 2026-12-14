@@ -788,6 +788,17 @@ def gold_cx() -> str:
     return "gold cx started"  # the brain runs it in the background
 
 
+def restart_self() -> str:
+    """Restart Jadoo (app + brain) from a detached shell that outlives this process. The brain's
+    own pattern is written as brain/server[.]py so pgrep never matches the shell running it."""
+    app = REPO / "jadoo" / "build" / "Jadoo.app"
+    script = (f"sleep 1.5; pkill -x Jadoo; sleep 2; pgrep -f 'jadoo/brain/server[.]py' | xargs kill 2>/dev/null; "
+              f"sleep 1; open '{app}'")
+    subprocess.Popen(["/bin/sh", "-c", script], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return "restarting"
+
+
 def listen_mode(on: bool | str = True) -> str:
     return "always listening" if str(on).lower() in ("true", "1", "on") else "wake word only"  # the brain flips it
 
