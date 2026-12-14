@@ -37,41 +37,67 @@ def _osascript(script: str, lang: str = "AppleScript", *args: str) -> str:
     return out.stdout.strip()
 
 
+_PROC_CACHE: dict[str, str] = {}
+
+
 def _process_name(app: str) -> str:
-    """System Events process name for an app name ("Paradev" runs as process "Superset")."""
+    """System Events process name for an app name ("Paradev" runs as process "Superset").
+    Cached: the lookup walks every running process (measured 1.2 s) and never changes for an app."""
+    if app in _PROC_CACHE:
+        return _PROC_CACHE[app]
     js = """
     function run(argv) {
       const name = argv[0];
       const se = Application('System Events');
       let id = null;
       try { id = Application(name).id(); } catch (e) {}
-      const procs = se.processes();
-      for (const p of procs) {
-        try { if ((id && p.bundleIdentifier() === id) || p.name() === name) return p.name(); } catch (e) {}
-      }
+      if (id) { const hit = se.processes.whose({bundleIdentifier: id})(); if (hit.length) return hit[0].name(); }
       return name;
     }"""
-    return _osascript(js, "JavaScript", app)
+    proc = _osascript(js, "JavaScript", app)
+    if proc != app or app in ("Slack", "Spotify", "Cursor", "Finder", "Terminal"):
+        _PROC_CACHE[app] = proc
+    return proc
+
+
+def _front_and_windows(proc: str) -> tuple[str, int]:
+    """One osascript call for 'which app is in front' and 'how many windows does proc have'."""
+    out = _osascript(f'''tell application "System Events"
+        set f to name of first process whose frontmost is true
+        set n to 0
+        if exists process "{proc}" then set n to count windows of process "{proc}"
+        return f & "|" & n
+    end tell''')
+    front, _, n = out.rpartition("|")
+    return front, int(n or 0)
 
 
 def _activate(app: str, need_window: bool = False) -> str:
     """Open/bring the app forward; returns its System Events process name. With need_window,
     also waits (up to 15 s, e.g. a cold start of Cursor) until the app has a window, so a
     following window action never falls back to some other app's window."""
-    subprocess.run(["open", "-a", app], check=True, capture_output=True, timeout=20)
     proc = _process_name(app)
+    try:
+        front, wins = _front_and_windows(proc)
+        if front == proc and (wins > 0 or not need_window):
+            return proc  # already in front: skip `open` and the wait (most commands)
+    except PermissionMissing:
+        raise
+    except RuntimeError:
+        pass
+    subprocess.run(["open", "-a", app], check=True, capture_output=True, timeout=20)
     deadline = time.time() + (15 if need_window else 3)
     while time.time() < deadline:
         try:
-            front = _osascript('tell application "System Events" to get name of first process whose frontmost is true')
-            wins = int(_osascript(f'tell application "System Events" to count windows of process "{proc}"')) if need_window else 1
+            front, wins = _front_and_windows(proc)
+            wins = wins if need_window else 1
         except PermissionMissing:
             raise
         except RuntimeError:
             front, wins = "", 0
         if front == proc and wins > 0:
             return proc
-        time.sleep(0.15)
+        time.sleep(0.1)
     if need_window:
         raise RuntimeError(f"{app} has no window to move")
     return proc
@@ -228,6 +254,22 @@ function run(argv) {
 
 def focus_prompt(app: str = "Paradev") -> str:
     proc = _activate(app)
+    # Fast path (~0.2 s): cua-driver's query search finds the "Prompt" text area directly.
+    try:
+        pid = int(_osascript(f'tell application "System Events" to get unix id of process "{proc}"'))
+        wid = _main_window(pid)
+        state = _cua("get_window_state", {"pid": pid, "window_id": wid, "session": "jadoo-prompt",
+                                          "query": "Prompt|Ask the agent", "include_screenshot": False})
+        row = next((l for l in state.get("tree_markdown", "").splitlines()
+                    if re.search(r"AXText(Area|Field)", l) and re.search(r"Prompt|Ask the agent", l)), "")
+        m = re.search(r"\[(\d+)\]", row)
+        if m:
+            _cua("click", {"pid": pid, "window_id": wid, "session": "jadoo-prompt",
+                           "element_token": f"{state['snapshot_id']}:{m.group(1)}"})
+            return f"focused the {app} prompt"
+    except Exception:
+        pass
+    # Fallback (~2-4 s): walk the accessibility tree with JXA (cached path).
     cached = PROMPT_CACHE.read_text() if PROMPT_CACHE.exists() else ""
     found = json.loads(_osascript(_FOCUS_PROMPT_JS, "JavaScript", proc, cached))
     # JXA can't do a positional System Events click; AppleScript can.
@@ -476,7 +518,19 @@ def screen_snapshot(max_chars: int = 1800) -> dict:
     return snap
 
 
+_CTX_CACHE = {"at": 0.0, "value": {}}
+
+
 def mac_context() -> dict:
+    """Running apps, front app, displays, time. Reused for 4 s (it costs ~0.35 s per call)."""
+    if time.time() - _CTX_CACHE["at"] < 4:
+        return dict(_CTX_CACHE["value"], now=time.strftime("%A %d %B %Y, %H:%M %Z"))
+    value = _mac_context()
+    _CTX_CACHE.update(at=time.time(), value=value)
+    return value
+
+
+def _mac_context() -> dict:
     """What Claude needs to pick exact app names and targets."""
     js = """
     ObjC.import('AppKit'); ObjC.import('CoreGraphics');
