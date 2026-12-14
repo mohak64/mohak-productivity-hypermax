@@ -32,7 +32,9 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 
 "Jadoo" works anywhere in a sentence (what follows the last "Jadoo" is the command) and alone ("Jadoo" … pause … "Chrome, monitor"). Talking *about* Jadoo is ignored: Claude returns no action and it stays silent.
 
-Menu bar: 🎙 listening · ⌨️ typing · 🤖 agent working · ❓ waiting for "confirm" · ⏺ recording your voice · ⏸ paused.
+**Floating bar** (above every window, bottom-centre, draggable): dim dot when idle · **blue** + your live words while it hears you or waits for a follow-up · **purple** thinking · **orange** "Working: <task>" · **green** typing/draft · **yellow** "… Say confirm" · **teal** its spoken answer · grey "Not your voice". Menu bar: 🎙 listening · ⌨️ typing · 🤖 agent · ❓ confirm · ⏺ recording · ⏸ paused.
+
+**Talking back:** ask a question ("what's on my screen?", "what time is it in Dubai?") and it answers in 1–2 short sentences, spoken and shown in the bar. Its voice is always 20% of the Mac's maximum (`VOICE_LEVEL` in `actions.py`), whatever the system volume.
 
 ## How it works
 

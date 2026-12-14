@@ -48,6 +48,103 @@ final class Ducker {
 }
 let ducker = Ducker()
 
+// Floating Jadoo bar: a small see-through pill above every window (and full-screen apps) showing
+// what Jadoo is doing. Idle = a dim dot; drag it anywhere.
+final class Overlay {
+    private let panel: NSPanel
+    private let dot = NSView(frame: NSRect(x: 12, y: 12, width: 12, height: 12))
+    private let label = NSTextField(labelWithString: "")
+    private var localUntil = Date.distantPast   // listener-side states win briefly over polled ones
+    private var current = ""
+    private let wide: CGFloat = 380, high: CGFloat = 36
+
+    init() {
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 36, height: 36),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
+        let fx = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 36, height: 36))
+        fx.material = .hudWindow
+        fx.appearance = NSAppearance(named: .vibrantDark)  // readable white text on any background
+        fx.state = .active
+        fx.blendingMode = .behindWindow
+        fx.wantsLayer = true
+        fx.layer?.cornerRadius = 18
+        fx.layer?.masksToBounds = true
+        fx.autoresizingMask = [.width, .height]
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 6
+        label.frame = NSRect(x: 32, y: 9, width: wide - 44, height: 18)
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .white
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 2
+        label.cell?.wraps = true
+        label.isHidden = true
+        fx.addSubview(dot)
+        fx.addSubview(label)
+        panel.contentView = fx
+        place(width: 36)
+        set("idle", "")
+        panel.orderFrontRegardless()
+    }
+
+    private var height: CGFloat = 36
+
+    private func place(width: CGFloat) {
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(panel.frame.origin) }) ?? NSScreen.main ?? NSScreen.screens[0]
+        let vf = screen.visibleFrame
+        let centreX = panel.frame.width > 0 && panel.frame.origin.x != 0 ? panel.frame.midX : vf.midX
+        let y = panel.frame.origin.y != 0 ? panel.frame.origin.y : vf.minY + 14
+        panel.setFrame(NSRect(x: centreX - width / 2, y: y, width: width, height: height), display: true, animate: true)
+        label.frame = NSRect(x: 32, y: (height - (height > 40 ? 36 : 18)) / 2, width: width - 44, height: height > 40 ? 36 : 18)
+        dot.frame.origin.y = (height - 12) / 2
+    }
+
+    /// state: idle | listening | thinking | working | typing | confirming | reply | done | rejected | error | enrolling
+    func set(_ state: String, _ text: String, local: Bool = false) {
+        DispatchQueue.main.async {
+            if !local && Date() < self.localUntil { return }
+            if local { self.localUntil = Date().addingTimeInterval(1.2) }
+            let colors: [String: NSColor] = ["idle": .systemGray, "listening": .systemBlue, "thinking": .systemPurple,
+                "working": .systemOrange, "typing": .systemGreen, "confirming": .systemYellow, "reply": .systemTeal,
+                "done": .systemGreen, "rejected": .systemGray, "error": .systemRed, "enrolling": .systemRed]
+            self.dot.layer?.backgroundColor = (colors[state] ?? .systemGray).cgColor
+            let shown: String = {
+                switch state {
+                case "thinking": return text.isEmpty ? "Thinking…" : "Thinking… " + text
+                case "working": return "Working: " + text
+                case "done": return "Done" + (text.isEmpty ? "" : ": " + text)
+                case "listening": return text.isEmpty ? "Listening…" : text
+                default: return text
+                }
+            }()
+            self.label.stringValue = shown
+            let idle = state == "idle" || shown.isEmpty
+            self.label.isHidden = idle
+            self.panel.alphaValue = idle ? 0.55 : 1.0
+            let twoLines = !idle && shown.count > 48
+            self.height = twoLines ? 54 : 36
+            (self.panel.contentView as? NSVisualEffectView)?.layer?.cornerRadius = twoLines ? 16 : 18
+            if state + shown != self.current { self.place(width: idle ? 36 : self.wide) }
+            self.current = state + shown
+            self.dot.layer?.removeAllAnimations()
+            if ["listening", "thinking", "working"].contains(state) {
+                let a = CABasicAnimation(keyPath: "opacity")
+                a.fromValue = 1.0; a.toValue = 0.3; a.duration = 0.6; a.autoreverses = true; a.repeatCount = .infinity
+                self.dot.layer?.add(a, forKey: "pulse")
+            }
+        }
+    }
+}
+var overlay: Overlay?  // created in applicationDidFinishLaunching (needs the app running)
+
 final class Listener: NSObject {
     private let engine = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-IN")) ?? SFSpeechRecognizer()!
@@ -79,6 +176,7 @@ final class Listener: NSObject {
     private var pttUtterance = false
 
     func pttDown() {
+        overlay?.set("listening", "Listening…", local: true)
         q.async {
             guard !self.paused, !self.pttActive else { return }
             self.pttActive = true
@@ -129,7 +227,7 @@ final class Listener: NSObject {
         t.setEventHandler { [weak self] in
             self?.tick()
             n += 1
-            if n % 8 == 0 { self?.pollMode() }  // every 1.6 s: the agent can change mode on its own
+            if n % 3 == 0 { self?.pollMode() }  // every 0.6 s: the agent can change mode on its own
         }
         t.resume()
         timer = t
@@ -155,6 +253,9 @@ final class Listener: NSObject {
                 if let r = result {
                     let text = r.bestTranscription.formattedString
                     if text != self.transcript { self.transcript = text; self.lastChange = Date() }
+                    if self.chimed || self.pttActive || (self.mode == "command" && Date() < self.armedUntil) {
+                        overlay?.set("listening", text, local: true)
+                    }
                     // Chime as soon as "Jadoo" is recognised, while the person is still talking.
                     if !self.chimed, self.mode == "command",
                        wakeHint.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
@@ -223,6 +324,11 @@ final class Listener: NSObject {
             guard let data = data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let m = obj["mode"] as? String else { return }
             let listen = obj["listen"] as? Double ?? 0
+            if let st = obj["status"] as? [String: Any], let s = st["state"] as? String {
+                let txt = st["text"] as? String ?? ""
+                if s == "idle" && listen > 0 && m == "command" { overlay?.set("listening", "Listening… (no need to say Jadoo)") }
+                else { overlay?.set(s, txt) }
+            }
             self.q.async {
                 if m != self.mode { self.mode = m }
                 // a follow-up window opened by the brain on its own (e.g. after the screen agent finished)
@@ -255,6 +361,7 @@ final class Listener: NSObject {
         if let w = wav { body["audio"] = w.path }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         log("heard: \(text)")
+        if mode == "command" { overlay?.set("thinking", "", local: true) }
         URLSession.shared.dataTask(with: req) { data, _, error in
             if let w = wav { try? FileManager.default.removeItem(at: w) }
             guard let data = data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -363,6 +470,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        overlay = Overlay()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "🎙"
         let menu = NSMenu()

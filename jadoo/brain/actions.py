@@ -279,9 +279,19 @@ def open_url(url: str) -> str:
 LAST_SAID = {"text": "", "at": 0.0}
 
 
+VOICE_LEVEL = 0.20  # Jadoo always speaks at 20% of the Mac's maximum, whatever the system volume
+
+
 def say(text: str) -> str:
+    """Speak quietly: `say`'s [[volm]] scales relative to the current output volume, so compensate
+    to land at VOICE_LEVEL of maximum (system at 100% -> 0.2; at 50% -> 0.4; below 20% -> as is)."""
     LAST_SAID.update(text=text, at=time.time())  # so the brain can ignore its own voice
-    subprocess.Popen(["say", "-r", "210", text])
+    try:
+        system = int(_osascript("output volume of (get volume settings)")) / 100
+    except (RuntimeError, ValueError):
+        system = 1.0
+    volm = min(1.0, VOICE_LEVEL / max(system, 0.01))
+    subprocess.Popen(["say", "-r", "210", f"[[volm {volm:.2f}]] {text}"])
     return f"said: {text}"
 
 
@@ -477,7 +487,8 @@ def mac_context() -> dict:
     for (let i = 0; i < s.count; i++) { const x = s.objectAtIndex(i); const id = ObjC.unwrap(x.deviceDescription.objectForKey('NSScreenNumber'));
       screens.push((x.localizedName.js) + ($.CGDisplayIsBuiltin(id) ? ' (laptop)' : ' (monitor)')); }
     JSON.stringify({running_apps: apps, frontmost_app: front, displays: screens});"""
+    now = time.strftime("%A %d %B %Y, %H:%M %Z")  # so "what time is it in Dubai" can be answered
     try:
-        return json.loads(_osascript(js, "JavaScript"))
+        return dict(json.loads(_osascript(js, "JavaScript")), now=now)
     except Exception:
-        return {}
+        return {"now": now}

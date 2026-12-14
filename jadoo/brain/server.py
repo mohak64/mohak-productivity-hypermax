@@ -144,6 +144,7 @@ class Brain:
         self.planner = Planner()
         self.mode = "command"          # or "typing"
         self.followup_until = 0.0
+        self.status = {"state": "idle", "text": "", "at": 0.0}  # what the floating bar shows
         self.last_typing = 0.0         # typing mode ends by itself after TYPING_IDLE seconds
         self.typing_proc = ""          # the app typing mode types into (process name)
         self.draft_only = False        # Slack draft: only send/clear/stop, never type conversation
@@ -266,13 +267,16 @@ class Brain:
             self.mode = "confirming"
             self.confirm_since = time.time()
             say(f"{outcome.get('text', 'This step is irreversible')}. Confirm?")
+            self.set_status("confirming", f"{outcome.get('text', '')}. Say confirm")
         else:
             self.mode = "command"
             if status == "done":
                 subprocess.Popen(["afplay", "/System/Library/Sounds/Glass.aiff"])
                 self.followup_until = time.time() + FOLLOWUP  # "now show me the usage" needs no "Jadoo"
+                self.set_status("done", outcome.get("text", ""))
             elif status == "failed":
                 say("Couldn't do it. " + outcome.get("text", "")[:80])
+                self.set_status("error", outcome.get("text", ""))
 
     def is_echo(self, text: str) -> bool:
         """True when the mic picked up Jadoo's own spoken reply."""
@@ -286,6 +290,9 @@ class Brain:
         if len(heard) < 0.6 * len(said):
             return False
         return said in heard or difflib.SequenceMatcher(None, said, heard).ratio() > 0.75
+
+    def set_status(self, state: str, text: str = "") -> None:
+        self.status = {"state": state, "text": text[:160], "at": time.time()}
 
     def save_state(self) -> None:
         STATE_FILE.write_text(json.dumps({"at": time.time(), "mode": self.mode, "typing_proc": self.typing_proc,
@@ -425,6 +432,7 @@ class Brain:
             ok, score = self.voice_ok(source, audio, text)
             if not ok:
                 log(f"ignored (voice mismatch {score}): {text!r}")
+                self.set_status("rejected", "Not your voice")
                 return {"ok": False, "mode": self.mode, "handled": False, "error": "voice not recognised"}
 
             t0 = time.time()
@@ -476,6 +484,7 @@ class Brain:
                 actions, how = [dict(a) for a in hit[1]], f"learned ({hit[0]})"
             if actions is None:
                 how = "claude"
+                self.set_status("thinking", rest)
                 app, action_words = split_app(rest, ctx.get("running_apps", []))
                 claude_text = f"App: {app}. Action: {action_words}" if app else rest
                 ctx = dict(ctx, screen=screen_snapshot(), recent=self.recent.text())
@@ -493,6 +502,11 @@ class Brain:
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["typed"]}
                 log(f"{rest!r} meant nothing; staying in {self.mode} mode")
                 return {"ok": True, "mode": self.mode, "handled": False}
+            said = [a.get("text", "") for a in actions if a["action"] == "say"]
+            if said and all(a["action"] == "say" for a in actions):
+                self.set_status("reply", said[0])
+            elif actions:
+                self.set_status("done", rest)
             # Speak only when there is nothing else to show: a question, a refusal, or an error.
             # A successful action is its own confirmation (and spoken replies get picked up by the mic).
             if any(a["action"] != "say" for a in actions):
@@ -507,6 +521,7 @@ class Brain:
                     self.mode = "confirming"
                     self.confirm_since = time.time()
                     say(f"About to {risky}. Confirm?")
+                    self.set_status("confirming", f"About to {risky}. Say confirm")
                     log(f"waiting for confirmation: {risky}")
                     break
                 try:
@@ -575,7 +590,20 @@ def serve() -> None:
 
         def do_GET(self):
             if self.path == "/health" and self._authorised():
-                return self._send(200, {"ok": True, "mode": brain.mode,
+                st = dict(brain.status)
+                if brain.mode == "agent":
+                    st = {"state": "working", "text": brain.agent.task}
+                elif brain.mode == "confirming":
+                    st = {"state": "confirming", "text": st.get("text", "")}
+                elif brain.mode == "typing":
+                    app = {"Superset": "Paradev"}.get(brain.typing_proc, brain.typing_proc or "the app")
+                    st = {"state": "typing", "text": f"Draft in {app}: say send, or tell me what to change"
+                          if brain.draft_only else f"Typing into {app}… say send when done"}
+                elif brain.mode == "enrolling":
+                    st = {"state": "enrolling", "text": "Recording your voice"}
+                elif time.time() - st.get("at", 0) > 6 and st.get("state") in ("reply", "done", "rejected", "error"):
+                    st = {"state": "idle", "text": ""}
+                return self._send(200, {"ok": True, "mode": brain.mode, "status": st,
                                          "listen": max(0.0, round(brain.followup_until - time.time(), 1))})
             self._send(404, {"ok": False})
 
