@@ -579,7 +579,23 @@ class Brain:
                     if (prev and time.time() - at < 15 and not prev.rstrip().endswith((".", "?", "!"))
                             and chunk[:1].isupper() and not re.match(r"I\b|I'", chunk)):
                         chunk = chunk[0].lower() + chunk[1:]  # the recogniser capitalises every phrase after a pause
-                    type_text(chunk + " ")
+                    if "\n" in text and not text.replace("\n", "").strip():
+                        # Apple's recogniser turns the spoken "new line" into a real line break, and a
+                        # pasted line break does nothing in Slack: press Shift+Enter (never sends) instead
+                        for _ in range(text.count("\n")):
+                            press_keys("shift+return")
+                        log("typing: new line")
+                        return {"ok": True, "mode": self.mode, "handled": True, "results": ["new line"]}
+                    if re.fullmatch(r"[,.!?;:]+", chunk):
+                        press_keys("delete")  # "comma": attach to the word before ("Sleep," not "Sleep ,")
+                        type_text(chunk + " ")
+                    else:
+                        parts = re.split(r"\s*\n\s*", chunk)  # "new line" said mid-sentence
+                        for i, part in enumerate(parts):
+                            if i:
+                                press_keys("shift+return")
+                            if part:
+                                type_text(part + ("" if i < len(parts) - 1 else " "))
                     self.typed_tail = (chunk, time.time())
                     self.typed_stack.append(chunk)
                     self.recent.add("(dictation)", f"typed into {self.typing_proc}: {text.strip()[:120]!r}")

@@ -17,11 +17,15 @@ def normalise(phrase: str) -> str:
     words = re.sub(r"[^a-z0-9 ]", " ", phrase.lower()).split()
     words = [w for w in words if w not in ("please", "jadoo", "jaadu", "jadu")]
     out = [w for i, w in enumerate(words) if i == 0 or w != words[i - 1]]
-    return " ".join(out)
+    s = " ".join(out)
+    # leading politeness/fillers: "can you clear the last word", "now delete last line", "ok undo"
+    return re.sub(r"^(?:(?:can|could|would) you |(?:and|now|just|ok|okay|also|then) )+", "", s)
 
 
 def edit_plan(phrase: str) -> list | None:
     """Key presses (strings like "option+delete") or the special ("scratch",) for the phrase, or None."""
+    if "\n" in phrase and not phrase.replace("\n", "").strip():
+        return ["shift+return"] * phrase.count("\n")  # the recogniser already turned "new line" into "\n"
     p = normalise(phrase)
     if re.fullmatch(rf"(?:{DEL}|clear) (?:it |that )?(?:all|everything|the (?:whole )?(?:draft|text|message|prompt|box))"
                     r"|clear|clear it|clear that|start over|clear all|erase all|delete all", p):

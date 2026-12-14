@@ -272,6 +272,11 @@ class DraftEditing(unittest.TestCase):
         self.assertEqual(drafting.edit_plan("scratch that"), [("scratch",)])
         self.assertEqual(drafting.edit_plan("new line"), ["shift+return"])
 
+    def test_spoken_new_line_and_fillers(self):  # 14 Dec: "new line" arrived as "\n"; "can you clear the last word" typed
+        self.assertEqual(drafting.edit_plan("\n"), ["shift+return"])
+        self.assertEqual(drafting.edit_plan("Can you clear the last word"), ["option+delete"])
+        self.assertEqual(drafting.edit_plan("now delete last line"), ["cmd+shift+left", "delete", "delete"])
+
     def test_dictation_is_not_a_command(self):
         for s in ("Hi team I am taking leave today", "delete the file from the server", "clear the cache on prod"):
             self.assertIsNone(drafting.edit_plan(s), s)

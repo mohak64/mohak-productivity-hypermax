@@ -117,6 +117,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 
 30. **"Delete last line" answered "I don't have that shortcut".** A typed reply via the planner dropped Slack draft mode, so the phrase reached the shortcut-forget rule (`delete|remove <name>`). Now: forgetting needs "forget" or the word "shortcut"; an editing phrase outside typing mode edits the focused box (with "Jadoo", or 3+ words when ambient); typing/pressing keys into the draft keeps draft mode; "open chat with X" only opens the chat (dictation starts only when asked to type/message), never ⌘K + name + Enter.
 
+31. **"New line" did nothing.** Apple's recogniser turns the spoken words into a real line break (`heard: \n`), and a pasted line break is ignored by Slack. Line breaks (alone or mid-sentence) are now pressed as Shift+Enter; a lone "," / "." attaches to the previous word; leading "can you / now / just / ok" no longer stop an edit command from matching.
+
 ## Permissions
 
 Jadoo: Microphone, Speech Recognition, Accessibility. Python (the brain): Accessibility, Automation → System Events. cua-driver (agent): Accessibility, Screen Recording. Dictation on.
