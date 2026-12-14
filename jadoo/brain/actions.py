@@ -8,7 +8,10 @@ here + its entry in ACTION_SCHEMA / the system prompt in planner.py.
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
+import threading
 import shutil
 import subprocess
 import time
@@ -322,18 +325,55 @@ LAST_SAID = {"text": "", "at": 0.0}
 
 
 VOICE_LEVEL = 0.20  # Jadoo always speaks at 20% of the Mac's maximum, whatever the system volume
+VOICE_NAME = "af_heart"  # Kokoro voice: warm, caring female (others: af_bella, af_nicole, bf_emma)
+KOKORO_DIR = Path.home() / ".jadoo" / "models" / "kokoro"
+_kokoro = {"model": None, "failed": False}
+_speech_lock = threading.Lock()
 
 
-def say(text: str) -> str:
-    """Speak quietly: `say`'s [[volm]] scales relative to the current output volume, so compensate
-    to land at VOICE_LEVEL of maximum (system at 100% -> 0.2; at 50% -> 0.4; below 20% -> as is)."""
-    LAST_SAID.update(text=text, at=time.time())  # so the brain can ignore its own voice
+def _kokoro_model():
+    """Kokoro-82M (Apache-2.0) via kokoro-onnx (MIT), fully local. None if not installed."""
+    if _kokoro["model"] is None and not _kokoro["failed"]:
+        try:
+            from kokoro_onnx import Kokoro
+            _kokoro["model"] = Kokoro(str(KOKORO_DIR / "kokoro-v1.0.onnx"), str(KOKORO_DIR / "voices-v1.0.bin"))
+        except Exception:
+            _kokoro["failed"] = True
+    return _kokoro["model"]
+
+
+def _volume_factor() -> float:
+    """How much to scale playback so it lands at VOICE_LEVEL of maximum (system 100% -> 0.2)."""
     try:
         system = int(_osascript("output volume of (get volume settings)")) / 100
     except (RuntimeError, ValueError):
         system = 1.0
-    volm = min(1.0, VOICE_LEVEL / max(system, 0.01))
-    subprocess.Popen(["say", "-r", "210", f"[[volm {volm:.2f}]] {text}"])
+    return min(1.0, VOICE_LEVEL / max(system, 0.01))
+
+
+def _speak(text: str) -> None:
+    with _speech_lock:  # one sentence at a time, never overlapping
+        factor = _volume_factor()
+        model = _kokoro_model()
+        if model is not None:
+            try:
+                import soundfile as sf
+                samples, sr = model.create(text, voice=VOICE_NAME, speed=1.05, lang="en-us")
+                wav = Path(tempfile.gettempdir()) / f"jadoo-say-{os.getpid()}.wav"
+                sf.write(str(wav), samples, sr)
+                LAST_SAID.update(at=time.time() + len(samples) / sr)  # echo window covers the speech
+                subprocess.run(["afplay", "-v", f"{factor:.2f}", str(wav)], timeout=120)
+                wav.unlink(missing_ok=True)
+                return
+            except Exception:
+                pass
+        subprocess.run(["say", "-r", "210", f"[[volm {factor:.2f}]] {text}"], timeout=120)
+
+
+def say(text: str) -> str:
+    """Speak quietly in Jadoo's own voice, without blocking the caller."""
+    LAST_SAID.update(text=text, at=time.time())  # so the brain can ignore its own voice
+    threading.Thread(target=_speak, args=(text,), daemon=True).start()
     return f"said: {text}"
 
 

@@ -38,7 +38,7 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 
 **Tasks:** long jobs (screen agent, Gold CX, Cursor CX sessions) become numbered tasks shown in a list above the floating bar (⏳ running, ◌ queued, ❓ needs your OK, ✓ done with result, ✗ failed, for 90 s after finishing). You keep giving commands while they run; screen-agent tasks queue one at a time (two agents clicking would fight), background jobs run in parallel. "Jadoo, what are my tasks" speaks a summary, "Jadoo, cancel task 3" cancels one, "Jadoo, stop" stops the agent and its queue. `~/.jadoo/tasks.json` keeps the last 30.
 
-**Talking back:** ask a question ("what's on my screen?", "what time is it in Dubai?") and it answers in 1–2 short sentences, spoken and shown in the bar. Its voice is always 20% of the Mac's maximum (`VOICE_LEVEL` in `actions.py`), whatever the system volume.
+**Talking back:** ask a question ("what's on my screen?", "what time is it in Dubai?") and it answers in 1–2 short sentences, spoken and shown in the bar. Its voice is **Kokoro-82M "af_heart"** (warm female, Apache-2.0 model via `kokoro-onnx`, fully local, ~1 s per sentence; `VOICE_NAME` in `actions.py`, alternatives af_bella / af_nicole / bf_emma) at 20% of the Mac's maximum (`VOICE_LEVEL`), whatever the system volume; macOS `say` is the fallback.
 
 ## How it works
 
@@ -124,7 +124,7 @@ Test anything that sends or deletes in your **own** Slack DM or a scratch TextEd
 - One external monitor; "monitor" = first non-built-in display.
 
 ## Open items (as of 2026-12-14)
-- **Voice:** owner wants a pleasant, caring female voice. Chosen: Kokoro-82M via `kokoro-onnx` (MIT; Apache-2.0 model; runs locally). `kokoro` itself fails to build on Python 3.13 (spaCy). `kokoro-onnx` 0.6.1 is installed in the venv but not wired yet: needs `kokoro-v1.0.onnx` + `voices-v1.0.bin` (GitHub releases of thewh1teagle/kokoro-onnx), voice `af_heart` (or let the owner pick from af_heart/af_bella/af_nicole/bf_emma samples), output via `afplay -v` at `VOICE_LEVEL`, keep `say` as fallback.
+- ~~Voice~~ done: Kokoro af_heart (`kokoro` itself fails to build on Python 3.13 because of spaCy; `kokoro-onnx` works).
 - **"Jadoo Island" UI redesign** (designed, not built): lives in the MacBook notch, morphs out with spring animations, living colour orb reacting to mic level, live waveform, rotating gradient rim, screen-edge glow while the agent controls the screen, confirm card with buttons. SwiftUI hosted in an NSPanel.
 - **Agent speed:** stream partial output / batch steps / try a faster agent model.
 - **Second voice recording** ("jadoo enroll more") optional now that adaptation lifted the owner's scores to ~0.7–0.8.

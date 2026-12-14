@@ -26,6 +26,11 @@ if [ ! -x "$J/.venv/bin/python" ]; then "$PY" -m venv "$J/.venv"; fi
 "$J/.venv/bin/pip" install -q --upgrade pip
 "$J/.venv/bin/pip" install -q -r "$J/requirements.txt"
 ok "Python environment ready (voice model downloads on first start, ~80 MB)"
+K="$HOME/.jadoo/models/kokoro"; mkdir -p "$K"
+for f in kokoro-v1.0.onnx voices-v1.0.bin; do
+  [ -s "$K/$f" ] || curl -fsSL -o "$K/$f" "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/$f"
+done
+ok "Jadoo's voice ready (Kokoro, local)"
 
 "$R/setup/build-jadoo-listener.sh" >/dev/null && ok "Jadoo.app built"
 chmod +x "$J/bin/jadoo"
