@@ -124,7 +124,8 @@ def slack_plan(command: str) -> list[dict] | None:
 
 MEDIA = [  # (pattern, command): whole phrase after "Jadoo" (and after an optional "Spotify,"/"music,")
     (r"(?:stop|pause|halt)(?: (?:the |this )?(?:music|song|songs|playback|spotify|track|it))?", "pause"),
-    (r"(?:play|resume|continue|start)(?: (?:the |some )?(?:music|song|songs|playback|spotify|it))?", "play"),
+    # a bare "start"/"continue" is too common to mean music (16:50 on 14 Dec: "Start" started Spotify)
+    (r"(?:play|resume)(?: (?:the |some )?(?:music|song|songs|playback|spotify|it))?|(?:continue|start) (?:the |some )?(?:music|song|songs|playback|spotify)", "play"),
     (r"(?:next|skip)(?: (?:the )?(?:song|track|one))?|play (?:the )?next(?: song| track)?", "next"),
     (r"(?:previous|last|go back)(?: (?:the )?(?:song|track|one))?|play (?:the )?previous(?: song| track)?", "previous"),
     (r"(?:volume up|louder|increase (?:the )?volume|turn (?:it )?up)", "volume_up"),
@@ -250,7 +251,7 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     ORDN = {"first": 1, "1st": 1, "one": 1, "second": 2, "2nd": 2, "two": 2, "to": 2, "third": 3, "3rd": 3, "three": 3,
             "fourth": 4, "4th": 4, "four": 4, "for": 4, "fifth": 5, "5th": 5, "five": 5, "sixth": 6, "six": 6}
     m = (re.fullmatch(r"(?:please )?(?:check|open|handle|take|look at|see|pick|work on)?(?: the| this)? ?(?:slack )?activit(?:y|ies)"
-                      r"(?: (?:number|no|item|#))? (\w+)(?: (?:on|in) slack)?", c)
+                      r"(?: (?:number|no\.?|item|#))? (\w+)(?: (?:on|in) slack)?", c)
          or re.fullmatch(r"(?:please )?(?:check|open|handle|take|look at|see|pick|work on)?(?: the)? ?(\w+) activity(?: item)?(?: (?:on|in) slack)?", c))
     if m:
         k = m.group(1)

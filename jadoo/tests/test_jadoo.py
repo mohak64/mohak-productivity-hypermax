@@ -341,6 +341,8 @@ class SlackActivity(unittest.TestCase):
         for said, n in [("check activity number 2", 2), ("please check this activity number 3", 3), ("second activity", 2)]:
             self.assertEqual(fastpath.fast_plan(said, {}), [{"action": "slack_activity", "n": n}], said)
         self.assertEqual(fastpath.fast_plan("show me the activity", {}), [{"action": "slack_do", "op": "activity"}])
+        self.assertEqual(fastpath.fast_plan("Check Activity No. 1 on Slack", {}), [{"action": "slack_activity", "n": 1}])
+        self.assertIsNone(fastpath.fast_plan("Start", {}))  # 16:50: a bare "Start" started Spotify
 
     def test_spoken_summary(self):
         import actions
