@@ -26,8 +26,8 @@ import torchaudio
 DIR = Path.home() / ".jadoo" / "voice"
 MODEL_DIR = Path.home() / ".jadoo" / "models" / "spkrec-ecapa-voxceleb"
 SAMPLE_RATE = 16000
-DEFAULT_THRESHOLD = 0.40
-MIN_SPEECH_SECONDS = 0.6
+DEFAULT_THRESHOLD = 0.34
+MIN_SPEECH_SECONDS = 0.4
 
 
 def _load_16k_mono(path: str) -> torch.Tensor:
@@ -39,20 +39,26 @@ def _load_16k_mono(path: str) -> torch.Tensor:
 
 
 def _trim_silence(wav: torch.Tensor) -> torch.Tensor:
-    """Keep only the voiced part: utterance audio includes silence before and after speaking."""
+    """Keep only voiced audio: drop silence at the ends AND pauses/breaths inside the phrase.
+    A one-second command is mostly gaps; scoring the gaps made short commands from the owner look
+    like a stranger (measured: a 5th percentile of 0.05 on 0.8 s clips before this)."""
     frame = SAMPLE_RATE // 50  # 20 ms
     x = wav[0]
     n = x.numel() // frame
     if n == 0:
         return wav
-    energy = x[: n * frame].reshape(n, frame).pow(2).mean(dim=1).sqrt()
-    floor = energy.quantile(0.1)
-    voiced = energy > max(float(floor) * 3, 0.01)
-    if not voiced.any():
+    frames = x[: n * frame].reshape(n, frame)
+    energy = frames.pow(2).mean(dim=1).sqrt()
+    floor = float(energy.quantile(0.1))
+    voiced = energy > max(floor * 3, 0.01)
+    # keep a little context around voiced frames so words aren't clipped
+    keep = voiced.clone()
+    for shift in (1, 2, 3):
+        keep[:-shift] |= voiced[shift:]
+        keep[shift:] |= voiced[:-shift]
+    if not keep.any():
         return wav[:, :0]
-    idx = voiced.nonzero().flatten()
-    start, end = max(int(idx[0]) - 5, 0), min(int(idx[-1]) + 5, n)
-    return wav[:, start * frame: end * frame]
+    return frames[keep].reshape(1, -1)
 
 
 class VoiceLock:
@@ -98,7 +104,10 @@ class VoiceLock:
 
     def finalize(self) -> dict:
         """Build the voiceprint from all samples and pick a threshold from leave-one-out scores."""
-        embs = [e for e in (self.embed(str(p)) for p in sorted((DIR / "samples").glob("*.wav"))) if e is not None]
+        pairs = [(p, self.embed(str(p))) for p in sorted((DIR / "samples").glob("*.wav"))]
+        pairs = [(p, e) for p, e in pairs if e is not None]
+        kept = [p for p, _ in pairs]
+        embs = [e for _, e in pairs]
         if len(embs) < 3:
             raise ValueError("need at least 3 usable samples")
         E = np.stack(embs)
@@ -116,6 +125,7 @@ class VoiceLock:
             if s[worst] >= 0.4:
                 break
             E = np.delete(E, worst, axis=0)
+            kept.pop(worst)
         loo = []
         for i in range(len(E)):
             rest = np.delete(E, i, axis=0).mean(axis=0)
@@ -123,10 +133,25 @@ class VoiceLock:
         centroid = E.mean(axis=0)
         centroid /= np.linalg.norm(centroid)
         # Owner's own phrases score around min(loo) at worst; other people typically score < 0.3.
-        threshold = round(max(0.30, min(DEFAULT_THRESHOLD + 0.1, min(loo) - 0.08)), 3)
+        # Calibrate on COMMAND-LENGTH clips, not whole sentences: commands are ~1 s of speech and
+        # score lower. Threshold = the owner's 5th percentile on 0.8 s clips (each scored against a
+        # voiceprint built without its own sample) minus a margin, kept within [0.28, 0.45].
+        # Measured 2026-12-14: owner p5 0.44, three other voices never above 0.21.
+        short = []
+        for i, path in enumerate(kept):
+            rest = np.delete(E, i, axis=0).mean(axis=0)
+            rest /= np.linalg.norm(rest)
+            w = _trim_silence(_load_16k_mono(str(path)))
+            n = int(0.8 * SAMPLE_RATE)
+            for j in range(0, w.shape[1] - n + 1, n):
+                with torch.no_grad():
+                    e = self.model.encode_batch(w[:, j:j + n]).squeeze().numpy()
+                short.append(float(np.dot(e / np.linalg.norm(e), rest)))
+        p5 = float(np.percentile(short, 5)) if short else DEFAULT_THRESHOLD + 0.1
+        threshold = round(max(0.28, min(0.45, p5 - 0.1)), 3)
         np.save(DIR / "voiceprint.npy", centroid)
         self.cfg = {"threshold": threshold, "samples": len(E), "loo_min": round(min(loo), 3),
-                    "loo_mean": round(float(np.mean(loo)), 3), "created": time.strftime("%Y-%m-%d %H:%M")}
+                    "loo_mean": round(float(np.mean(loo)), 3), "short_p5": round(p5, 3), "created": time.strftime("%Y-%m-%d %H:%M")}
         (DIR / "voice.json").write_text(json.dumps(self.cfg, indent=2))
         self.print = centroid
         return self.cfg

@@ -46,6 +46,7 @@ CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do 
                  "ok do it", "okay do it", "send it", "yes send it", "yes send", "approve", "proceed"}
 CANCEL_WORDS = {"no", "cancel", "stop", "dont", "do not", "no thanks", "abort", "never mind", "nevermind"}
 CONFIRM_WAIT = 45     # seconds to answer a confirmation question before it is cancelled
+OWNER_TRUST = 90      # a too-short control word counts if the owner was verified this recently
 MEMORY_SECONDS = 600  # short-term memory: what was said and done in the last 10 minutes
 RECENT_FILE = HOME / "recent.json"
 
@@ -150,6 +151,7 @@ class Brain:
         self.pending: list[dict] | None = None   # tier 0/1 actions waiting for "confirm"
         self.voice = None              # VoiceLock, loaded in the background at startup (~5-15 s)
         self.voice_ready = threading.Event()
+        self.owner_seen = 0.0
         self.enroll_target = 0
         self.last_enroll = 0.0
         threading.Thread(target=self._load_voice, daemon=True).start()
@@ -204,9 +206,11 @@ class Brain:
         finally:
             self.voice_ready.set()
 
-    def voice_ok(self, source: str, audio: str | None) -> tuple[bool, float | None]:
+    def voice_ok(self, source: str, audio: str | None, text: str = "") -> tuple[bool, float | None]:
         """Typed commands (CLI on this Mac) are trusted. Spoken ones must match the owner's
-        voiceprint once one is enrolled; before enrollment every voice is accepted."""
+        voiceprint once one is enrolled; before enrollment every voice is accepted.
+        A control word ("send", "stop", "confirm"…) is often too short to verify (score None);
+        it is accepted only if the owner's voice was verified in the last OWNER_TRUST seconds."""
         if source != "voice":
             return True, None
         self.voice_ready.wait(timeout=30)
@@ -214,7 +218,20 @@ class Brain:
             return True, None
         if not audio or not Path(audio).exists():
             return False, None
-        return self.voice.verify(audio)
+        ok, score = self.voice.verify(audio)
+        if ok:
+            self.owner_seen = time.time()
+        elif score is not None:  # keep the last 20 rejected phrases (local only) to tune the lock
+            rejected = HOME / "voice" / "rejected"
+            rejected.mkdir(parents=True, exist_ok=True)
+            shutil.copy(audio, rejected / f"{int(time.time())}-{score:.2f}.wav")
+            for old in sorted(rejected.glob("*.wav"))[:-20]:
+                old.unlink()
+        elif score is None and time.time() - self.owner_seen < OWNER_TRUST:
+            word = re.sub(r"[^a-z ]", "", strip_wake(text)[1].lower()).strip()
+            if word in SEND_WORDS | STOP_WORDS | CLEAR_WORDS | CONFIRM_WORDS | CANCEL_WORDS:
+                return True, None
+        return ok, score
 
     def enroll(self, action: str, count: int = 10) -> dict:
         with self.lock:
@@ -277,7 +294,7 @@ class Brain:
                     self.mode = "command"
                     log("confirmation timed out; cancelled")
                 else:
-                    ok, score = self.voice_ok(source, audio)
+                    ok, score = self.voice_ok(source, audio, text)
                     if not ok:
                         log(f"ignored confirmation from another voice ({score})")
                         return {"ok": False, "mode": self.mode, "handled": False}
@@ -327,7 +344,7 @@ class Brain:
                 log("typing mode ended (idle)")
             if self.mode == "typing":
                 self.last_typing = time.time()
-                ok, score = self.voice_ok(source, audio)
+                ok, score = self.voice_ok(source, audio, text)
                 if not ok:
                     log(f"ignored (voice mismatch {score}) in typing mode: {text!r}")
                     return {"ok": False, "mode": self.mode, "handled": False, "error": "voice not recognised"}
@@ -372,7 +389,7 @@ class Brain:
                 return {"ok": True, "mode": self.mode, "handled": False, "arm": ""}
 
             resume_mode = locals().get("resume_mode")
-            ok, score = self.voice_ok(source, audio)
+            ok, score = self.voice_ok(source, audio, text)
             if not ok:
                 log(f"ignored (voice mismatch {score}): {text!r}")
                 return {"ok": False, "mode": self.mode, "handled": False, "error": "voice not recognised"}

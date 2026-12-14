@@ -27,6 +27,7 @@ import routines  # noqa: E402
 import server  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="jadoo-tests-"))
+server.HOME = TMP  # rejected-voice samples, recent memory etc. never land in the real ~/.jadoo
 contacts.FILE = TMP / "contacts.json"
 learned.FILE = TMP / "learned.json"
 routines.FILE = TMP / "routines.json"
@@ -175,6 +176,26 @@ class Echo(unittest.TestCase):
             self.assertTrue(server.Brain.is_echo(None, "Saved say gold research"))
         with mock.patch.dict(server.LAST_SAID, {"text": "Google Chrome didn't open", "at": time.time()}):
             self.assertTrue(server.Brain.is_echo(None, "Jadoo Google Chrome didn't open"))
+
+
+class VoiceTrust(unittest.TestCase):
+    """A too-short control word (score None) counts only right after the owner was verified."""
+    def brain(self, verify_result, owner_seen):
+        b = server.Brain.__new__(server.Brain)
+        b.voice_ready = mock.Mock(wait=lambda timeout: True)
+        b.voice = mock.Mock(enrolled=lambda: True, verify=lambda path: verify_result)
+        b.owner_seen = owner_seen
+        return b
+
+    def test_short_send_after_owner(self):
+        wav = TMP / "a.wav"; wav.write_bytes(b"x")
+        b = self.brain((False, None), time.time() - 10)
+        self.assertTrue(b.voice_ok("voice", str(wav), "send")[0])
+        self.assertFalse(b.voice_ok("voice", str(wav), "delete everything now")[0])  # not a control word
+        b = self.brain((False, None), time.time() - 600)
+        self.assertFalse(b.voice_ok("voice", str(wav), "send")[0])  # owner not seen recently
+        b = self.brain((False, 0.12), time.time() - 10)
+        self.assertFalse(b.voice_ok("voice", str(wav), "send")[0])  # judged and not the owner
 
 
 class Learned(unittest.TestCase):
