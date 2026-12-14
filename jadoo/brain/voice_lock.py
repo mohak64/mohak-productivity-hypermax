@@ -102,6 +102,20 @@ class VoiceLock:
         if len(embs) < 3:
             raise ValueError("need at least 3 usable samples")
         E = np.stack(embs)
+        # Drop outliers (a stray sound or another voice caught at the start), as long as at least
+        # 5 samples stay: a sample that matches the rest at < 0.4 isn't the same speaker.
+        def loo_scores(M):
+            out = []
+            for i in range(len(M)):
+                rest = np.delete(M, i, axis=0).mean(axis=0)
+                out.append(float(np.dot(M[i], rest / np.linalg.norm(rest))))
+            return out
+        while len(E) > 5:
+            s = loo_scores(E)
+            worst = int(np.argmin(s))
+            if s[worst] >= 0.4:
+                break
+            E = np.delete(E, worst, axis=0)
         loo = []
         for i in range(len(E)):
             rest = np.delete(E, i, axis=0).mean(axis=0)
