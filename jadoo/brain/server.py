@@ -26,7 +26,7 @@ from pathlib import Path
 import difflib
 import subprocess
 
-from actions import LAST_SAID, front_process, mac_context, press_keys, process_name, run_action, say, type_text
+from actions import LAST_SAID, front_process, mac_context, press_keys, process_name, run_action, say, screen_snapshot, type_text
 from agent import Agent
 from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
 from fastpath import fast_plan, split_app
@@ -43,6 +43,36 @@ CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do 
                  "ok do it", "okay do it", "send it", "yes send it", "yes send", "approve", "proceed"}
 CANCEL_WORDS = {"no", "cancel", "stop", "dont", "do not", "no thanks", "abort", "never mind", "nevermind"}
 CONFIRM_WAIT = 45     # seconds to answer a confirmation question before it is cancelled
+MEMORY_SECONDS = 600  # short-term memory: what was said and done in the last 10 minutes
+RECENT_FILE = HOME / "recent.json"
+
+
+class Recent:
+    """Rolling 10-minute memory shared by every tier (fast path, planner, agent), kept on disk so
+    it survives brain restarts. Claude sees it with each command, so follow-ups like "now play
+    it", "send that to Ritesh too", "move it back" work whichever tier did the earlier step."""
+
+    def __init__(self):
+        try:
+            self.items = json.loads(RECENT_FILE.read_text())
+        except (OSError, json.JSONDecodeError):
+            self.items = []
+
+    def add(self, said: str, did: str) -> None:
+        self.items.append({"at": time.time(), "said": said[:200], "did": did[:300]})
+        self._prune()
+        RECENT_FILE.write_text(json.dumps(self.items))
+
+    def _prune(self) -> None:
+        cutoff = time.time() - MEMORY_SECONDS
+        self.items = [i for i in self.items if i["at"] >= cutoff][-20:]
+
+    def text(self) -> str:
+        self._prune()
+        if not self.items:
+            return "(nothing in the last 10 minutes)"
+        now = time.time()
+        return "\n".join(f"- {int((now - i['at']) // 60)} min ago: said {i['said']!r} -> {i['did']}" for i in self.items)
 PORT = int(os.environ.get("JADOO_PORT", "47823"))
 LOG = HOME / "jadoo.log"
 
@@ -111,6 +141,7 @@ class Brain:
         self.typing_proc = ""          # the app typing mode types into (process name)
         self.draft_only = False        # Slack draft: only send/clear/stop, never type conversation
         self.lock = threading.Lock()   # one utterance at a time
+        self.recent = Recent()
         self.agent = Agent(on_finish=self._agent_done, log=log)
         self.confirm_since = 0.0
         self.pending: list[dict] | None = None   # tier 0/1 actions waiting for "confirm"
@@ -161,6 +192,7 @@ class Brain:
 
     def _agent_done(self, outcome: dict) -> None:
         status = outcome.get("status")
+        self.recent.add(self.agent.task, f"screen agent {status}: {outcome.get('text', '')}")
         if status == "confirm":
             self.mode = "confirming"
             self.confirm_since = time.time()
@@ -256,6 +288,7 @@ class Brain:
                 lowered = re.sub(r"[^a-z ]", "", rest.lower()).strip()
                 if lowered in SEND_WORDS:
                     press_keys("return")
+                    self.recent.add("send", f"sent what was typed in {self.typing_proc or 'the app'}")
                     self.mode = "command"
                     log("typing: sent")
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["sent"]}
@@ -277,6 +310,7 @@ class Brain:
                         log(f"typing mode ended: {self.typing_proc} is no longer in front")
                         return {"ok": True, "mode": self.mode, "handled": False}
                     type_text(text.strip() + " ")
+                    self.recent.add("(dictation)", f"typed into {self.typing_proc}: {text.strip()[:120]!r}")
                     log(f"typed: {text!r}")
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["typed"]}
                 # "Jadoo …" while typing: it's a command, never typed. Leave typing mode for it, but
@@ -304,6 +338,7 @@ class Brain:
                 how = "claude"
                 app, action_words = split_app(rest, ctx.get("running_apps", []))
                 claude_text = f"App: {app}. Action: {action_words}" if app else rest
+                ctx = dict(ctx, screen=screen_snapshot(), recent=self.recent.text())
                 try:
                     actions = self.planner.plan(claude_text, ctx)
                 except PlannerError as e:
@@ -312,6 +347,10 @@ class Brain:
                     return {"ok": False, "mode": self.mode, "handled": True, "error": str(e)}
             if not actions and resume_mode:
                 self.mode, self.draft_only = resume_mode
+                if self.mode == "typing" and not self.draft_only and front_process() == self.typing_proc:
+                    type_text(text.strip() + " ")  # it was dictation that mentions Jadoo: type it
+                    log(f"typed (mentions Jadoo, not a command): {text!r}")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["typed"]}
                 log(f"{rest!r} meant nothing; staying in {self.mode} mode")
                 return {"ok": True, "mode": self.mode, "handled": False}
             # Speak only when there is nothing else to show: a question, a refusal, or an error.
@@ -334,7 +373,8 @@ class Brain:
                     results.append(run_action(a))
                     if a["action"] == "agent_task":
                         self.mode = "agent"
-                        self.agent.start(a.get("task") or rest, ctx.get("front") or {"app": ctx.get("frontmost_app")})
+                        self.agent.start(a.get("task") or rest, {"screen": ctx.get("screen") or screen_snapshot(),
+                                                                 "recent": ctx.get("recent") or self.recent.text()})
                         continue
                     if a["action"] in ("start_typing", "slack_message"):  # slack: the draft waits for "send"
                         self.mode = "typing"
@@ -350,6 +390,8 @@ class Brain:
                         say(f"{app} didn't open" if app and "no window" in str(e) else "Something went wrong")
                     break
             log(f"{rest!r} -> {json.dumps(actions)} via {how} in {time.time() - t0:.1f}s; results={results}; voice={score}")
+            if actions and not any(a["action"] == "agent_task" for a in actions):
+                self.recent.add(rest, f"{how}: " + "; ".join(str(r) for r in results))
             out = {"ok": True, "mode": self.mode, "handled": True, "results": results,
                    "seconds": round(time.time() - t0, 1)}
             if arm and self.mode != "typing":

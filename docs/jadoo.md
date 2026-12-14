@@ -18,6 +18,8 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 | "Jadoo, stop" | stops the agent / typing / whatever is running | — |
 | when asked "… Confirm?": "confirm" / "no" | run / cancel the irreversible step | — |
 
+**Context:** every command that reaches Claude (tier 1 or the agent) comes with (a) a compact snapshot of the screen — front app, window title, browser tab title + URL, main visible controls/text (~0.5 s, no screenshot) — and (b) a rolling **10-minute memory** of what was said and done in every tier (`~/.jadoo/recent.json`, survives restarts). So "search this on YouTube", "now do the same for platinum", "go back to the page before", "send that to Ritesh too" work. Agent tasks within 10 minutes continue the same Claude session.
+
 "Jadoo" works anywhere in a sentence (what follows the last "Jadoo" is the command) and alone ("Jadoo" … pause … "Chrome, monitor"). Talking *about* Jadoo is ignored: Claude returns no action and it stays silent.
 
 Menu bar: 🎙 listening · ⌨️ typing · 🤖 agent working · ❓ waiting for "confirm" · ⏺ recording your voice · ⏸ paused.
@@ -44,7 +46,7 @@ mic ─► Jadoo.app (Swift, menu bar)                       brain (Python, star
 | `jadoo/brain/planner.py` | tier 1: persistent `claude -p --input-format stream-json`, JSON-schema action plans |
 | `jadoo/brain/agent.py` | tier 2: Claude Code session with only the safe cua-driver tools |
 | `jadoo/brain/guard.py` | PreToolUse hook + shared rules: what counts as irreversible |
-| `jadoo/brain/actions.py` | the whitelisted actions (open, move, type, menu, keys, Slack draft, …) |
+| `jadoo/brain/actions.py` | the whitelisted actions (open, move, type, menu, keys, Slack draft, …) + `screen_snapshot()` |
 | `jadoo/brain/contacts.py` | `~/.jadoo/contacts.json` lookup (fuzzy, spoken aliases) |
 | `jadoo/brain/voice_lock.py` | enrollment, calibration, verification |
 | `setup/install-jadoo.sh` | venv + deps, builds Jadoo.app, LaunchAgent (starts at login) |
@@ -62,7 +64,10 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 7. **Irreversible = confirm, in every tier.** The agent has `guard.py` as a Claude Code PreToolUse hook (it looks up the clicked element's label in the agent's own transcript); tiers 0/1 run the same rules (`plan_risk`). One confirmation token = one irreversible step. A first version let a tier-1 menu "Delete" through — that's why the check now lives in the brain too.
 8. **The brain is a child of Jadoo.app**, so there is one app to start at login. macOS still checks Accessibility for the **Python** binary that runs `osascript` — enable "Python" in System Settings > Privacy & Security > Accessibility. Jadoo.app is signed with the machine's Apple Development identity when there is one, so rebuilds keep their permissions (ad-hoc signing made every rebuild a "new app").
 9. **Dictation must be on** (System Settings > Keyboard): on-device recognition fails with "Siri and Dictation are disabled" otherwise.
-10. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
+10. **Context was missing**: each "Jadoo …" started nearly from scratch (only the tier-1 process remembered, until it restarted; fast-path and agent steps were invisible). Fix: the shared 10-minute memory + screen snapshot above. Measured: the planner is *faster* with them (~1.2 s, answers directly) than without (it had to escalate "search this on YouTube" to the slow agent).
+11. **Electron apps hide their content** from accessibility clients until asked: Jadoo.app sets `AXManualAccessibility` on every app as it comes to the front. CEF apps (Spotify) still expose almost nothing — the snapshot then has only the window title, and the agent uses screenshots.
+12. **Dictation that mentions "Jadoo"** used to be dropped (treated as a command that meant nothing); now it's typed.
+13. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
 
 ## Permissions
 

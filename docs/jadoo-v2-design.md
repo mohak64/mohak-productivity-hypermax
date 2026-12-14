@@ -37,4 +37,4 @@ Utterance → plan test set from real logs; GUI scenarios in TextEdit / own Slac
 1. Voice lock; move window control into Jadoo.app (removes the Python Accessibility dependency) — *voice lock done; window control move pending*.
 2. Tier 2 agent (look/navigate/type) — done.
 3. Confirmation gate + "stop" — done.
-4. Screen context for tier 1, routines ("Jadoo, start my day"), learning from corrections — next.
+4. Screen context for tier 1 + 10-minute shared memory — done. Routines ("Jadoo, start my day"), learning from corrections — next.

@@ -8,6 +8,8 @@ here + its entry in ACTION_SCHEMA / the system prompt in planner.py.
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -293,6 +295,56 @@ def run_action(action: dict) -> str:
         raise ValueError(f"unknown action {name!r}")
     args = {k: v for k, v in action.items() if k != "action" and v not in (None, "", [])}
     return ACTIONS[name](**args)
+
+
+BROWSERS = {"Google Chrome", "Safari", "Arc", "Brave Browser", "Microsoft Edge"}
+
+
+def screen_snapshot(max_chars: int = 1800) -> dict:
+    """What is on screen right now, compactly: front app, window title, the browser tab (title +
+    URL) and the main visible controls/text of the front window (cua-driver, ~0.1 s). Sent to
+    Claude with every command that reaches it, so "this", "play it", "the second one" make sense.
+    Never includes a screenshot."""
+    snap: dict = {}
+    try:
+        info = _osascript('tell application "System Events" to tell (first process whose frontmost is true) '
+                          'to get {name, unix id, name of front window}')
+        name, pid, *title = [s.strip() for s in info.split(",")]
+        snap.update(app=name, window_title=", ".join(title))
+    except RuntimeError:
+        return snap
+    if name in BROWSERS or name == "Google Chrome":
+        try:
+            tab = _osascript(f'tell application "{name}" to get {{title, URL}} of active tab of front window')
+            snap["browser_tab"] = tab
+        except RuntimeError:
+            pass
+    cua = shutil.which("cua-driver") or str(Path.home() / ".local/bin/cua-driver")
+    if Path(cua).exists():
+        try:
+            wins = json.loads(subprocess.run([cua, "call", "list_windows", json.dumps({"pid": int(pid)})],
+                                             capture_output=True, text=True, timeout=3).stdout)["windows"]
+            win = max(wins, key=lambda w: w["bounds"]["width"] * w["bounds"]["height"])
+            state = json.loads(subprocess.run(
+                [cua, "call", "get_window_state", json.dumps({"pid": int(pid), "window_id": win["window_id"],
+                 "session": "jadoo-context", "include_screenshot": False, "max_elements": 200})],
+                capture_output=True, text=True, timeout=4).stdout)
+            tree = state.get("tree_markdown", "")
+            tree = re.sub(r"\[\d+\] |\s*\[(?:actions|id)=[^\]]*\]\]?|\(menus collapsed[^)]*\)", "", tree)
+            lines, in_menu = [], False
+            for l in tree.splitlines():
+                if "AXMenuBar" in l and not l.strip().startswith("- AXMenuBarItem"):
+                    in_menu = True  # the menu bar says little about what is on screen
+                    continue
+                if in_menu and l.startswith("  "):
+                    continue
+                in_menu = False
+                if l.strip() and not re.fullmatch(r"\s*- AX(Group|Button|Image)\s*", l):  # skip unlabeled noise
+                    lines.append(l.rstrip())
+            snap["visible"] = "\n".join(lines)[:max_chars]
+        except Exception:
+            pass
+    return snap
 
 
 def mac_context() -> dict:

@@ -298,6 +298,18 @@ final class App: NSObject, NSApplicationDelegate {
         log("accessibility trusted: \(AXIsProcessTrustedWithOptions(opts)) (bundle \(Bundle.main.bundleIdentifier ?? "?"), path \(Bundle.main.bundlePath))")
         brain.start()
         listener.start()
+        // Electron apps (Slack, Spotify, VS Code, Cursor…) hide their page content from
+        // accessibility clients unless asked. Ask every app as it comes to the front, so the
+        // brain's screen snapshot and the screen agent can see inside them. Other apps ignore it.
+        let expose: (NSRunningApplication) -> Void = { app in
+            let el = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
+        if let front = NSWorkspace.shared.frontmostApplication { expose(front) }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { note in
+            if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { expose(app) }
+        }
     }
 
     func applicationWillTerminate(_ n: Notification) { brain.stop() }
