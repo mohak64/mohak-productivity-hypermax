@@ -48,161 +48,7 @@ final class Ducker {
 }
 let ducker = Ducker()
 
-// Task list shown just above the floating bar: one line per running / queued / just-finished task.
-final class TaskList {
-    private let panel: NSPanel
-    private let label = NSTextField(wrappingLabelWithString: "")
-    private var last = ""
 
-    init() {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 40),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .statusBar
-        panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.ignoresMouseEvents = true
-        let fx = NSVisualEffectView(frame: panel.contentView!.bounds)
-        fx.material = .hudWindow
-        fx.state = .active
-        fx.blendingMode = .behindWindow
-        fx.appearance = NSAppearance(named: .vibrantDark)
-        fx.wantsLayer = true
-        fx.layer?.cornerRadius = 14
-        fx.layer?.masksToBounds = true
-        fx.autoresizingMask = [.width, .height]
-        label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        label.textColor = .white
-        fx.addSubview(label)
-        panel.contentView = fx
-    }
-
-    /// rows from the brain's /health "tasks"; anchor = the floating bar's frame
-    func show(_ rows: [[String: Any]], above anchor: NSRect) {
-        DispatchQueue.main.async {
-            let icons = ["queued": "◌", "running": "⏳", "needs_confirm": "❓", "done": "✓", "failed": "✗", "cancelled": "–"]
-            let lines = rows.map { r -> String in
-                let st = r["state"] as? String ?? ""
-                let secs = r["secs"] as? Int ?? 0
-                var line = "\(icons[st] ?? "•")  #\(r["id"] ?? "")  \(r["text"] as? String ?? "")"
-                if let res = r["result"] as? String, !res.isEmpty, !["running", "queued"].contains(st) { line += " — " + res }
-                return line + "  \(secs)s"
-            }
-            let text = lines.joined(separator: "\n")
-            if text.isEmpty { self.panel.orderOut(nil); self.last = ""; return }
-            if text == self.last && self.panel.isVisible { return }
-            self.last = text
-            self.label.stringValue = text
-            let width: CGFloat = 400
-            let height = CGFloat(lines.count) * 34 + 14
-            self.label.frame = NSRect(x: 14, y: 7, width: width - 28, height: height - 14)
-            self.label.maximumNumberOfLines = lines.count * 2
-            self.panel.setFrame(NSRect(x: anchor.midX - width / 2, y: anchor.maxY + 8, width: width, height: height), display: true)
-            self.panel.orderFrontRegardless()
-        }
-    }
-}
-var taskList: TaskList?
-
-// Floating Jadoo bar: a small see-through pill above every window (and full-screen apps) showing
-// what Jadoo is doing. Idle = a dim dot; drag it anywhere.
-final class Overlay {
-    private let panel: NSPanel
-    private let dot = NSView(frame: NSRect(x: 12, y: 12, width: 12, height: 12))
-    private let label = NSTextField(labelWithString: "")
-    private var localUntil = Date.distantPast   // listener-side states win briefly over polled ones
-    private var current = ""
-    private let wide: CGFloat = 380, high: CGFloat = 36
-
-    init() {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 36, height: 36),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .statusBar
-        panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.isMovableByWindowBackground = true
-        let fx = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 36, height: 36))
-        fx.material = .hudWindow
-        fx.appearance = NSAppearance(named: .vibrantDark)  // readable white text on any background
-        fx.state = .active
-        fx.blendingMode = .behindWindow
-        fx.wantsLayer = true
-        fx.layer?.cornerRadius = 18
-        fx.layer?.masksToBounds = true
-        fx.autoresizingMask = [.width, .height]
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 6
-        label.frame = NSRect(x: 32, y: 9, width: wide - 44, height: 18)
-        label.font = .systemFont(ofSize: 13, weight: .medium)
-        label.textColor = .white
-        label.lineBreakMode = .byTruncatingTail
-        label.maximumNumberOfLines = 2
-        label.cell?.wraps = true
-        label.isHidden = true
-        fx.addSubview(dot)
-        fx.addSubview(label)
-        panel.contentView = fx
-        place(width: 36)
-        set("idle", "")
-        panel.orderFrontRegardless()
-    }
-
-    private var height: CGFloat = 36
-
-    private func place(width: CGFloat) {
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(panel.frame.origin) }) ?? NSScreen.main ?? NSScreen.screens[0]
-        let vf = screen.visibleFrame
-        let centreX = panel.frame.width > 0 && panel.frame.origin.x != 0 ? panel.frame.midX : vf.midX
-        let y = panel.frame.origin.y != 0 ? panel.frame.origin.y : vf.minY + 14
-        panel.setFrame(NSRect(x: centreX - width / 2, y: y, width: width, height: height), display: true, animate: true)
-        label.frame = NSRect(x: 32, y: (height - (height > 40 ? 36 : 18)) / 2, width: width - 44, height: height > 40 ? 36 : 18)
-        dot.frame.origin.y = (height - 12) / 2
-    }
-
-    var frame: NSRect { panel.frame }
-
-    /// state: idle | listening | thinking | working | typing | confirming | reply | done | rejected | error | enrolling
-    func set(_ state: String, _ text: String, local: Bool = false) {
-        DispatchQueue.main.async {
-            if !local && Date() < self.localUntil { return }
-            if local { self.localUntil = Date().addingTimeInterval(1.2) }
-            let colors: [String: NSColor] = ["idle": .systemGray, "listening": .systemBlue, "thinking": .systemPurple,
-                "working": .systemOrange, "typing": .systemGreen, "confirming": .systemYellow, "reply": .systemTeal,
-                "done": .systemGreen, "rejected": .systemGray, "error": .systemRed, "enrolling": .systemRed]
-            self.dot.layer?.backgroundColor = (colors[state] ?? .systemGray).cgColor
-            let shown: String = {
-                switch state {
-                case "thinking": return text.isEmpty ? "Thinking…" : "Thinking… " + text
-                case "working": return "Working: " + text
-                case "done": return "Done" + (text.isEmpty ? "" : ": " + text)
-                case "listening": return text.isEmpty ? "Listening…" : text
-                default: return text
-                }
-            }()
-            self.label.stringValue = shown
-            let idle = state == "idle" || shown.isEmpty
-            self.label.isHidden = idle
-            self.panel.alphaValue = idle ? 0.55 : 1.0
-            let twoLines = !idle && shown.count > 48
-            self.height = twoLines ? 54 : 36
-            (self.panel.contentView as? NSVisualEffectView)?.layer?.cornerRadius = twoLines ? 16 : 18
-            if state + shown != self.current { self.place(width: idle ? 36 : self.wide) }
-            self.current = state + shown
-            self.dot.layer?.removeAllAnimations()
-            if ["listening", "thinking", "working"].contains(state) {
-                let a = CABasicAnimation(keyPath: "opacity")
-                a.fromValue = 1.0; a.toValue = 0.3; a.duration = 0.6; a.autoreverses = true; a.repeatCount = .infinity
-                self.dot.layer?.add(a, forKey: "pulse")
-            }
-        }
-    }
-}
 var overlay: Overlay?  // created in applicationDidFinishLaunching (needs the app running)
 
 final class Listener: NSObject {
@@ -276,6 +122,7 @@ final class Listener: NSObject {
                 var m: Float = 0
                 for i in 0..<Int(buf.frameLength) { m = max(m, abs(ch[i])) }
                 self.q.async { self.peak = max(self.peak, m) }
+                overlay?.level(m)
             }
             if let copy = buf.copy() as? AVAudioPCMBuffer { self.q.async { self.buffers.append(copy) } }
         }
@@ -384,9 +231,7 @@ final class Listener: NSObject {
             guard let data = data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let m = obj["mode"] as? String else { return }
             let listen = obj["listen"] as? Double ?? 0
-            if let rows = obj["tasks"] as? [[String: Any]] {
-                DispatchQueue.main.async { if let f = overlay?.frame { taskList?.show(rows, above: f) } }
-            }
+            if let rows = obj["tasks"] as? [[String: Any]] { overlay?.tasks(rows) }
             if let st = obj["status"] as? [String: Any], let s = st["state"] as? String {
                 let txt = st["text"] as? String ?? ""
                 if s == "idle" && listen > 0 && m == "command" { overlay?.set("listening", "Listening… (no need to say Jadoo)") }
@@ -534,7 +379,6 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         overlay = Overlay()
-        taskList = TaskList()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "🎙"
         let menu = NSMenu()

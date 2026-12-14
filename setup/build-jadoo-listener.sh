@@ -15,14 +15,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Jadoo listens for “Jadoo …” voice commands.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Jadoo turns your voice commands into text on this Mac.</string>
 </dict></plist>
 PLIST
-swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/Jadoo" "$J/listener/main.swift" \
-  -framework AppKit -framework AVFoundation -framework Speech
+swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/Jadoo" "$J/listener/main.swift" "$J/listener/Island.swift" \
+  -framework AppKit -framework AVFoundation -framework Speech -framework SwiftUI
 # Sign with this Mac's Apple Development identity when there is one: macOS then recognises
 # rebuilt versions as the same app and keeps its Accessibility/Microphone permissions. Ad-hoc
 # signing (-) works too, but every rebuild then needs the permissions granted again.
