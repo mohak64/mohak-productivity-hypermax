@@ -32,6 +32,7 @@ from agent import Agent
 from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
 from fastpath import fast_plan, split_app
 import asr_corpus
+from asr_second_pass import SecondPass
 import drafting
 import knowledge
 import learned
@@ -190,7 +191,8 @@ class Brain:
         self.voice_ready = threading.Event()
         self.owner_seen = 0.0
         self.enroll_target = 0
-        self.asr = asr_corpus.Recorder()  # "jadoo asr record": read the test sentences
+        self.asr = asr_corpus.Recorder()
+        self.asr2 = SecondPass(log)       # Whisper re-transcribes finished phrases (Apple keeps wake/endpointing)  # "jadoo asr record": read the test sentences
         self.last_enroll = 0.0
         threading.Thread(target=self._load_voice, daemon=True).start()
         threading.Thread(target=self._routine_loop, daemon=True).start()
@@ -290,6 +292,16 @@ class Brain:
             # "send", "laptop", "Slack". A phrase that CAN be judged and doesn't match is still refused.
             return True, None
         return ok, score
+
+    def _refined(self, text: str, audio: str | None, record: bool = True) -> str:
+        """Second-pass text for a phrase. A leading "Jadoo" Apple heard is kept (the listener may have
+        added it for a follow-up, which Whisper never hears); a mid-sentence one is not re-added."""
+        better = self.asr2.refine(text, audio, record=record)
+        if better != text:
+            if wake_leads(text) and not WAKE.search(better):
+                better = "Jadoo " + better
+            log(f"asr: {text!r} -> {better!r}")
+        return better
 
     def ambient_active(self) -> bool:
         """Ambient listening only with a voiceprint: otherwise anyone talking nearby could drive the Mac."""
@@ -523,6 +535,8 @@ class Brain:
                 self.mode = "command"
                 log("enrollment cancelled (idle); samples kept so far: "
                     f"{self.voice.sample_count() if self.voice else 0}")
+            if source == "voice" and audio and (self.mode == "typing" or (self.mode == "command" and WAKE.search(text))):
+                text = self._refined(text, audio)
             woke, rest = strip_wake(text)
             if source == "text":
                 woke, rest = True, rest if woke else text.strip()
@@ -651,6 +665,7 @@ class Brain:
                 if why:  # never log what was said: it is usually the owner talking to someone else
                     log(f"ambient: ignored a {len(rest.split())}-word phrase ({why})")
                     return {"ok": True, "mode": self.mode, "handled": False}
+                rest = self.asr2.refine(rest, audio, record=False).strip(" ,.!?")  # verified owner; not logged
                 ambient_ok = True
             if not rest and locals().get("resume_mode"):  # a bare "Jadoo" while dictating: keep dictating
                 self.mode, self.draft_only = locals()["resume_mode"]

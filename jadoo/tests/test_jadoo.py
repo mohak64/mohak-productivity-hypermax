@@ -20,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "brain"))
 
 import contacts  # noqa: E402
+import asr_hybrid  # noqa: E402
 import drafting  # noqa: E402
 import fastpath  # noqa: E402
 import guard  # noqa: E402
@@ -291,6 +292,19 @@ class DraftEditing(unittest.TestCase):
             self.assertTrue(server.asks_restart(s), s)
         for s in ("restart", "we need to restart the server"):
             self.assertFalse(server.asks_restart(s), s)
+
+
+class SecondPassChoice(unittest.TestCase):  # cases from the 14 Dec benchmark
+    def test_english_uses_whisper(self):
+        self.assertEqual(asr_hybrid.choose("Open Grahana", "Open Grafana."), "Open Grafana.")
+
+    def test_hinglish_keeps_apple(self):
+        self.assertEqual(asr_hybrid.choose("Yeh Kaam kal tak Ho Jayega", "यह काम कल तक हो जाएगा."), "Yeh Kaam kal tak Ho Jayega")
+        self.assertEqual(asr_hybrid.choose("Kya scene Hai Sab Theek hain na", "There is a scene. Thanks."),
+                         "Kya scene Hai Sab Theek hain na")
+
+    def test_never_invents_wake_word(self):  # the vocabulary hint once leaked "Jadoo," into a sentence
+        self.assertNotIn("Jadoo", asr_hybrid.choose("open the monitor settings", "Jadoo, open the monitor settings."))
 
 
 class Clipboard(unittest.TestCase):
