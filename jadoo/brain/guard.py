@@ -28,7 +28,7 @@ TOKEN = HOME / "confirm.json"
 PENDING = HOME / "pending-confirm.json"
 
 RISKY_LABEL = re.compile(
-    r"\b(send|submit|post|publish|reply|delete|remove|discard|trash|archive|merge|approve|deploy|"
+    r"\b(send|submit|post|publish|delete|remove|discard|trash|archive|merge|approve|deploy|"
     r"release|pay|purchase|buy|checkout|order|transfer|confirm|sign|accept|unsubscribe|leave|"
     r"close account|revoke|rollback|restart|terminate|kick|ban)\b", re.I)
 MESSAGING_APPS = {"Slack", "WhatsApp", "Messages", "Mail", "Microsoft Teams", "Teams", "Discord",
@@ -116,8 +116,12 @@ def risk(tool: str, args: dict, transcript: str) -> str | None:
     if name in ("click", "double_click", "browser_click", "browser_select"):
         token = args.get("element_token") or args.get("ref") or ""
         label = label_for(str(token), transcript)
-        if label and RISKY_LABEL.search(label):
-            return f"click {label.strip()[:80]!r} in {app or 'the app'}"
+        # Only things that DO something can be irreversible: buttons, links, menu items, options.
+        # Clicking into a text box ("Reply to thread in gold-cx") or editing text never is.
+        actionable = label is not None and (not re.match(r"AX\w+", label) or
+                                            re.match(r"AX(Button|Link|MenuItem|MenuButton|PopUpButton|RadioButton|CheckBox)\b", label))
+        if label and actionable and RISKY_LABEL.search(re.sub(r"^AX\w+\s*", "", label)):
+            return f"click {re.sub(r'^AX\w+\s*', '', label).strip()[:80]!r} in {app or 'the app'}"
         if label is None and app in MESSAGING_APPS and ("x" in args or "y" in args):
             return f"click an unlabelled spot in {app}"
         return None

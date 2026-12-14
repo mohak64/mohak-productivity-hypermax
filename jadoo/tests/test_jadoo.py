@@ -171,7 +171,8 @@ class Guard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         inner = json.dumps({"snapshot_id": "s0000009f", "tree_markdown":
-                            '- [12] AXButton "Send now" [actions=[press]]\n- [13] AXButton "Bold"\n- [14] AXLink "Search results"'})
+                            '- [12] AXButton "Send now" [actions=[press]]\n- [13] AXButton "Bold"\n- [14] AXLink "Search results"\n'
+                            '- [15] AXTextArea "Reply to thread in gold-cx" [actions=[press]]\n- [16] AXButton "Reply in thread"'})
         browser = json.dumps({"page": '- button "Delete repository" [ref=e42]\n- link "Docs" [ref=e43]'})
         cls.transcripts = []
         for esc in (1, 2):
@@ -195,7 +196,9 @@ class Guard(unittest.TestCase):
     def test_allows(self):
         for tool, args, app in [("press_key", {"key": "return"}, "Google Chrome"), ("click", {"element_token": "s0000009f:13"}, ""),
                                 ("click", {"element_token": "s0000009f:14"}, ""), ("browser_click", {"ref": "e43"}, ""),
-                                ("type_text", {"text": "hi there"}, "Slack"), ("invoke_menu", {"path": ["Edit", "Select All"]}, "TextEdit")]:
+                                ("type_text", {"text": "hi there"}, "Slack"), ("invoke_menu", {"path": ["Edit", "Select All"]}, "TextEdit"),
+                                ("click", {"element_token": "s0000009f:15"}, "Slack"),   # clicking INTO the reply box
+                                ("click", {"element_token": "s0000009f:16"}, "Slack")]:  # opening a thread
             self.assertFalse(any(self.risk(tool, args, app)), f"{tool} {args} {app}")
 
     def test_tier1_rules(self):

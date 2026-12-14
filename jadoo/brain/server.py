@@ -310,7 +310,8 @@ class Brain:
         if status == "confirm":
             self.mode = "confirming"
             self.confirm_since = time.time()
-            say(f"{outcome.get('text', 'This step is irreversible')}. Confirm?")
+            detail = outcome.get("text", "This step is irreversible")
+            say((detail if len(detail) <= 60 else "This step needs your OK") + ". Confirm?")
             self.set_status("confirming", f"{outcome.get('text', '')}. Say confirm")
         else:
             self.mode = "command"
@@ -366,8 +367,15 @@ class Brain:
     def _handle(self, text: str, source: str, audio: str | None) -> dict:
         with self.lock:
             if source == "voice" and self.is_echo(text):
-                log(f"ignored own voice: {text!r}")
-                return {"ok": True, "mode": self.mode, "handled": False}
+                heard_n = len(re.findall(r"\b(confirm|yes|cancel|no)\b", text.lower()))
+                said_n = len(re.findall(r"\b(confirm|yes|cancel|no)\b", LAST_SAID["text"].lower()))
+                if self.mode == "confirming" and heard_n > said_n:
+                    last = re.findall(r"\b(confirm|yes|cancel|no)\b", text.lower())[-1]
+                    text = f"Jadoo {last}"  # the owner answered over Jadoo's voice
+                    log(f"answer heard over Jadoo's own voice: {last}")
+                else:
+                    log(f"ignored own voice: {text!r}")
+                    return {"ok": True, "mode": self.mode, "handled": False}
             if woke_stop(text) and (self.agent.running or self.agent_queue):
                 for tid, _, _ in self.agent_queue:
                     self.tasks.update(tid, "cancelled", "stopped by voice")
@@ -497,8 +505,10 @@ class Brain:
             # seconds, decide on both together instead of acting on the second half alone.
             frag = self.fragment
             self.fragment = None
+            joined = False
             if frag and time.time() - frag["at"] < FRAGMENT_JOIN and fast_plan(rest, ctx) is None:
                 rest = f"{frag['text']} {rest}"
+                joined = True
                 log(f"joined split sentence: {rest!r}")
             app_only, words = split_app(rest, ctx.get("running_apps", []))
             arm = app_only if app_only and not words.strip() else None  # "Jadoo, Paradev" + pause
@@ -653,7 +663,7 @@ class Brain:
             log(f"{rest!r} -> {json.dumps(actions)} via {how} in {time.time() - t0:.1f}s; results={results}; voice={score}")
             if actions and not any(a["action"] == "agent_task" for a in actions):
                 self.recent.add(rest, f"{how}: " + "; ".join(str(r) for r in results))
-            if (how == "claude" and self.mode == "command" and results and len(results) == len(actions)
+            if (how == "claude" and not joined and self.mode == "command" and results and len(results) == len(actions)
                     and not any(str(r).startswith("ERROR") for r in results) and learned.learnable(rest, actions)):
                 log(f"learned {learned.remember(rest, actions)!r} -> {[a['action'] for a in actions]}")
             out = {"ok": True, "mode": self.mode, "handled": True, "results": results,
