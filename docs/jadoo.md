@@ -34,6 +34,8 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 
 **Floating bar** (above every window, bottom-centre, draggable): dim dot when idle · **blue** + your live words while it hears you or waits for a follow-up · **purple** thinking · **orange** "Working: <task>" · **green** typing/draft · **yellow** "… Say confirm" · **teal** its spoken answer · grey "Not your voice". Menu bar: 🎙 listening · ⌨️ typing · 🤖 agent · ❓ confirm · ⏺ recording · ⏸ paused.
 
+**Tasks:** long jobs (screen agent, Gold CX, Cursor CX sessions) become numbered tasks shown in a list above the floating bar (⏳ running, ◌ queued, ❓ needs your OK, ✓ done with result, ✗ failed, for 90 s after finishing). You keep giving commands while they run; screen-agent tasks queue one at a time (two agents clicking would fight), background jobs run in parallel. "Jadoo, what are my tasks" speaks a summary, "Jadoo, cancel task 3" cancels one, "Jadoo, stop" stops the agent and its queue. `~/.jadoo/tasks.json` keeps the last 30.
+
 **Talking back:** ask a question ("what's on my screen?", "what time is it in Dubai?") and it answers in 1–2 short sentences, spoken and shown in the bar. Its voice is always 20% of the Mac's maximum (`VOICE_LEVEL` in `actions.py`), whatever the system volume.
 
 ## How it works

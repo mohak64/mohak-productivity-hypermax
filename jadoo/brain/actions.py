@@ -447,6 +447,14 @@ def gold_cx() -> str:
     return "gold cx started"  # the brain runs it in the background
 
 
+def tasks_status() -> str:
+    return "tasks"  # answered by the brain (it owns the task list)
+
+
+def cancel_task(id: str = "") -> str:  # noqa: A002 - matches the plan's field name
+    return f"cancel {id}"
+
+
 def agent_task(task: str = "") -> str:
     return "agent started"  # the brain starts the agent itself (it runs in the background)
 
@@ -457,6 +465,7 @@ ACTIONS = {
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
     "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx,
+    "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 
 

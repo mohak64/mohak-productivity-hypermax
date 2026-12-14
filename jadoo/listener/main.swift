@@ -48,6 +48,64 @@ final class Ducker {
 }
 let ducker = Ducker()
 
+// Task list shown just above the floating bar: one line per running / queued / just-finished task.
+final class TaskList {
+    private let panel: NSPanel
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private var last = ""
+
+    init() {
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 40),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = true
+        let fx = NSVisualEffectView(frame: panel.contentView!.bounds)
+        fx.material = .hudWindow
+        fx.state = .active
+        fx.blendingMode = .behindWindow
+        fx.appearance = NSAppearance(named: .vibrantDark)
+        fx.wantsLayer = true
+        fx.layer?.cornerRadius = 14
+        fx.layer?.masksToBounds = true
+        fx.autoresizingMask = [.width, .height]
+        label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        label.textColor = .white
+        fx.addSubview(label)
+        panel.contentView = fx
+    }
+
+    /// rows from the brain's /health "tasks"; anchor = the floating bar's frame
+    func show(_ rows: [[String: Any]], above anchor: NSRect) {
+        DispatchQueue.main.async {
+            let icons = ["queued": "◌", "running": "⏳", "needs_confirm": "❓", "done": "✓", "failed": "✗", "cancelled": "–"]
+            let lines = rows.map { r -> String in
+                let st = r["state"] as? String ?? ""
+                let secs = r["secs"] as? Int ?? 0
+                var line = "\(icons[st] ?? "•")  #\(r["id"] ?? "")  \(r["text"] as? String ?? "")"
+                if let res = r["result"] as? String, !res.isEmpty, !["running", "queued"].contains(st) { line += " — " + res }
+                return line + "  \(secs)s"
+            }
+            let text = lines.joined(separator: "\n")
+            if text.isEmpty { self.panel.orderOut(nil); self.last = ""; return }
+            if text == self.last && self.panel.isVisible { return }
+            self.last = text
+            self.label.stringValue = text
+            let width: CGFloat = 400
+            let height = CGFloat(lines.count) * 34 + 14
+            self.label.frame = NSRect(x: 14, y: 7, width: width - 28, height: height - 14)
+            self.label.maximumNumberOfLines = lines.count * 2
+            self.panel.setFrame(NSRect(x: anchor.midX - width / 2, y: anchor.maxY + 8, width: width, height: height), display: true)
+            self.panel.orderFrontRegardless()
+        }
+    }
+}
+var taskList: TaskList?
+
 // Floating Jadoo bar: a small see-through pill above every window (and full-screen apps) showing
 // what Jadoo is doing. Idle = a dim dot; drag it anywhere.
 final class Overlay {
@@ -106,6 +164,8 @@ final class Overlay {
         label.frame = NSRect(x: 32, y: (height - (height > 40 ? 36 : 18)) / 2, width: width - 44, height: height > 40 ? 36 : 18)
         dot.frame.origin.y = (height - 12) / 2
     }
+
+    var frame: NSRect { panel.frame }
 
     /// state: idle | listening | thinking | working | typing | confirming | reply | done | rejected | error | enrolling
     func set(_ state: String, _ text: String, local: Bool = false) {
@@ -324,6 +384,9 @@ final class Listener: NSObject {
             guard let data = data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let m = obj["mode"] as? String else { return }
             let listen = obj["listen"] as? Double ?? 0
+            if let rows = obj["tasks"] as? [[String: Any]] {
+                DispatchQueue.main.async { if let f = overlay?.frame { taskList?.show(rows, above: f) } }
+            }
             if let st = obj["status"] as? [String: Any], let s = st["state"] as? String {
                 let txt = st["text"] as? String ?? ""
                 if s == "idle" && listen > 0 && m == "command" { overlay?.set("listening", "Listening… (no need to say Jadoo)") }
@@ -471,6 +534,7 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         overlay = Overlay()
+        taskList = TaskList()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "🎙"
         let menu = NSMenu()

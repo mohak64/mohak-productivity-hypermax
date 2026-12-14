@@ -111,6 +111,26 @@ class FastPath(unittest.TestCase):
         self.assertIsNone(plan("spotify on the left, ramesh on the right"))
 
 
+class TaskTracker(unittest.TestCase):
+    def test_phrases(self):
+        for said in ("what are my tasks", "task status", "whats running", "how are my tasks going", "show tasks"):
+            self.assertEqual(plan(said), [{"action": "tasks_status"}], said)
+        self.assertEqual(plan("cancel task 3"), [{"action": "cancel_task", "id": "3"}])
+
+    def test_lifecycle(self):
+        import tasks as tasks_mod
+        with mock.patch.object(tasks_mod, "FILE", TMP / "tasks.json"):
+            (TMP / "tasks.json").unlink(missing_ok=True)
+            t = tasks_mod.Tasks()
+            a = t.add("agent", "open wikipedia")
+            b = t.add("agent", "open hacker news", state="queued")
+            self.assertEqual([x["state"] for x in t.visible()], ["running", "queued"])
+            t.update(a, "done", "opened it")
+            t.update(b, "running")
+            self.assertIn("task 2 running", t.summary())
+            self.assertEqual(t.get(a)["result"], "opened it")
+
+
 class GoldCX(unittest.TestCase):
     def test_phrases(self):
         for said in ("gold cx", "Gold C.X.", "gold see ex", "check gold cx issues"):

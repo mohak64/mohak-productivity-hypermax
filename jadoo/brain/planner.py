@@ -15,7 +15,7 @@ import time
 
 ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size", "menu_click",
                 "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task", "media",
-                "gold_cx", "cx_issue"]
+                "gold_cx", "cx_issue", "tasks_status", "cancel_task"]
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -38,6 +38,7 @@ ACTION_SCHEMA = {
                     "to": {"type": "string"},
                     "task": {"type": "string"},
                     "issue": {"type": "string"},
+                    "id": {"type": "string"},
                     "command": {"type": "string", "enum": ["play", "pause", "toggle", "next", "previous",
                                                            "volume_up", "volume_down", "mute", "unmute"]},
                 },
@@ -92,6 +93,8 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - Editing a CX draft: when a #gold-cx thread is on screen and the owner says remove/add/change/shorten/
   rephrase something, use agent_task with task: "In Slack, edit the draft reply in the open #gold-cx
   thread's reply box: <his instruction>. Keep the Status/Cause/Next format. Do not send."
+- tasks_status {}: "what are my tasks / what's running / what happened to that task".
+- cancel_task {id}: "cancel task 3".
 - open_url {url}: open a website; use a Google search URL for "search for X".
 - say {text}: speak to the owner. Use it (alone) to ANSWER when he asks you a question ("what's on my
   screen?", "what does this error mean?", "how many CX issues are left?", "what time is it in Dubai?"):

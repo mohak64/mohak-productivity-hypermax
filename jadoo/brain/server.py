@@ -32,6 +32,7 @@ from agent import Agent
 from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
 from fastpath import fast_plan, split_app
 import learned
+from tasks import Tasks
 import routines
 from planner import Planner, PlannerError
 
@@ -151,6 +152,9 @@ class Brain:
         self.lock = threading.Lock()   # one utterance at a time
         self.recent = Recent()
         self.agent = Agent(on_finish=self._agent_done, log=log)
+        self.tasks = Tasks()
+        self.agent_task_id: int | None = None   # task the screen agent is working on
+        self.agent_queue: list[tuple[int, str, dict]] = []  # (task id, task, context) waiting their turn
         self.confirm_since = 0.0
         self.pending: list[dict] | None = None   # tier 0/1 actions waiting for "confirm"
         self.voice = None              # VoiceLock, loaded in the background at startup (~5-15 s)
@@ -166,6 +170,7 @@ class Brain:
         """Background: list unreplied #gold-cx issues (headless Claude + the gold-cx skill, ~45 s),
         then open one interactive Claude session in Cursor per issue that needs the owner."""
         from actions import CX_REPO, CX_TOOLS, cursor_claude, cx_issues
+        tid = self.tasks.add("gold_cx", "Gold CX: check #gold-cx")
         try:
             env = {k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"}
             subprocess.run([shutil.which("claude") or "claude", "-p", "--output-format", "json",
@@ -175,22 +180,30 @@ class Brain:
             todo = [i for i in issues if i.get("needs_reply", True) and i.get("status") != "drafted"]
             for i in todo:
                 cursor_claude(f"gold cx {i['jira']}")
+                self.tasks.add("cx_session", f"Draft reply for {i['jira']} (Cursor)", jira=i["jira"])
                 time.sleep(1)
             waiting = len(issues) - len(todo)
             msg = (f"{len(todo)} need you, sessions opened in Cursor" if todo else "Nothing needs you") + \
                   (f". {waiting} more are waiting on others" if waiting else "")
             self.recent.add("gold cx", msg + ": " + ", ".join(i["jira"] for i in todo))
             log(f"gold cx: {msg}: {[i['jira'] for i in todo]}")
+            self.tasks.update(tid, "done", msg)
             say(msg)
         except Exception as e:
             log(f"gold cx failed: {e}")
+            self.tasks.update(tid, "failed", str(e))
             say("Gold CX failed")
 
     def _routine_loop(self) -> None:
         """Runs due routines as if the owner had said them; waits (up to 2 min) if Jadoo is busy."""
         while True:
-            time.sleep(20)
+            time.sleep(10)
             try:
+                from actions import cx_issues
+                drafted = {i["jira"] for i in cx_issues() if i.get("status") == "drafted"}
+                for task in self.tasks.active("cx_session"):
+                    if task.get("jira") in drafted:
+                        self.tasks.update(task["id"], "done", "draft ready: say 'issue " + task["jira"][-3:] + "'")
                 for r in routines.due():
                     for _ in range(24):
                         if self.mode == "command":
@@ -260,9 +273,37 @@ class Brain:
             return {"ok": True, "mode": self.mode, "samples": self.voice.sample_count(),
                     "target": self.enroll_target, "enrolled": self.voice.enrolled(), "config": self.voice.cfg}
 
+    def start_agent(self, task: str, ctx: dict) -> int:
+        """Run now if the screen agent is free, else queue (two agents clicking at once would fight)."""
+        busy = self.agent.running or self.agent_task_id is not None
+        tid = self.tasks.add("agent", task, state="queued" if busy else "running")
+        if busy:
+            self.agent_queue.append((tid, task, ctx))
+            log(f"task {tid} queued behind task {self.agent_task_id}: {task!r}")
+        else:
+            self.agent_task_id = tid
+            self.agent.start(task, ctx)
+        return tid
+
+    def _next_agent(self) -> None:
+        self.agent_task_id = None
+        while self.agent_queue:
+            tid, task, ctx = self.agent_queue.pop(0)
+            if self.tasks.get(tid) and self.tasks.get(tid)["state"] == "queued":
+                self.agent_task_id = tid
+                self.tasks.update(tid, "running")
+                self.agent.start(task, dict(ctx, screen=screen_snapshot(), recent=self.recent.text()))
+                return
+
     def _agent_done(self, outcome: dict) -> None:
         status = outcome.get("status")
         self.recent.add(self.agent.task, f"screen agent {status}: {outcome.get('text', '')}")
+        tid = self.agent_task_id
+        if tid is not None:
+            self.tasks.update(tid, {"confirm": "needs_confirm", "done": "done", "failed": "failed",
+                                    "stopped": "cancelled"}.get(status, "failed"), outcome.get("text", ""))
+        if status != "confirm":
+            self._next_agent()
         if status == "confirm":
             self.mode = "confirming"
             self.confirm_since = time.time()
@@ -320,13 +361,15 @@ class Brain:
             if source == "voice" and self.is_echo(text):
                 log(f"ignored own voice: {text!r}")
                 return {"ok": True, "mode": self.mode, "handled": False}
+            if woke_stop(text) and (self.agent.running or self.agent_queue):
+                for tid, _, _ in self.agent_queue:
+                    self.tasks.update(tid, "cancelled", "stopped by voice")
+                self.agent_queue.clear()
+                self.agent.stop()
+                log("agent and its queue stopped by voice")
+                return {"ok": True, "mode": self.mode, "handled": True, "results": ["stopped"]}
             if self.mode == "agent":
-                if woke_stop(text):
-                    self.agent.stop()
-                    self.mode = "command"
-                    log("agent stopped by voice")
-                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["stopped"]}
-                return {"ok": True, "mode": self.mode, "handled": False}  # busy: ignore other speech
+                self.mode = "command"  # legacy state: the agent no longer blocks other commands
             if self.mode == "confirming":
                 if time.time() - self.confirm_since > CONFIRM_WAIT:
                     self.mode = "command"
@@ -344,13 +387,18 @@ class Brain:
                             results = [run_action(a) for a in todo]
                             log(f"confirmed by voice; ran {[a['action'] for a in todo]}")
                             return {"ok": True, "mode": self.mode, "handled": True, "results": results}
-                        self.mode = "agent"
+                        self.mode = "command"
+                        if self.agent_task_id is not None:
+                            self.tasks.update(self.agent_task_id, "running")
                         self.agent.resume_confirmed()
                         log("confirmed by voice; agent continues")
                         return {"ok": True, "mode": self.mode, "handled": True, "results": ["confirmed"]}
                     if answer in CANCEL_WORDS:
                         self.pending = None
                         self.mode = "command"
+                        if self.agent_task_id is not None and not self.agent.running:
+                            self.tasks.update(self.agent_task_id, "cancelled", "you said no")
+                            self._next_agent()
                         say("Cancelled")
                         log("confirmation declined")
                         return {"ok": True, "mode": self.mode, "handled": True, "results": ["cancelled"]}
@@ -535,9 +583,26 @@ class Brain:
                         self.typing_proc = process_name("Slack")
                         continue
                     if a["action"] == "agent_task":
-                        self.mode = "agent"
-                        self.agent.start(a.get("task") or rest, {"screen": ctx.get("screen") or screen_snapshot(),
-                                                                 "recent": ctx.get("recent") or self.recent.text()})
+                        tid = self.start_agent(a.get("task") or rest, {"screen": ctx.get("screen") or screen_snapshot(),
+                                                                       "recent": ctx.get("recent") or self.recent.text()})
+                        results[-1] = f"task {tid} " + ("queued" if self.tasks.get(tid)["state"] == "queued" else "started")
+                        continue
+                    if a["action"] == "tasks_status":
+                        say(self.tasks.summary())
+                        results[-1] = self.tasks.summary()
+                        continue
+                    if a["action"] == "cancel_task":
+                        n = int(a.get("id") or 0)
+                        task = self.tasks.get(n)
+                        if task and task["state"] in ("queued", "running", "needs_confirm"):
+                            if n == self.agent_task_id:
+                                self.agent.stop()
+                            self.agent_queue = [q for q in self.agent_queue if q[0] != n]
+                            self.tasks.update(n, "cancelled", "cancelled by voice")
+                            results[-1] = f"cancelled task {n}"
+                        else:
+                            say(f"No running task {n}")
+                            results[-1] = f"no running task {n}"
                         continue
                     if a["action"] in ("start_typing", "slack_message"):  # slack: the draft waits for "send"
                         self.mode = "typing"
@@ -591,7 +656,7 @@ def serve() -> None:
         def do_GET(self):
             if self.path == "/health" and self._authorised():
                 st = dict(brain.status)
-                if brain.mode == "agent":
+                if brain.agent.running and brain.mode == "command" and st.get("state") not in ("reply", "thinking"):
                     st = {"state": "working", "text": brain.agent.task}
                 elif brain.mode == "confirming":
                     st = {"state": "confirming", "text": st.get("text", "")}
@@ -603,7 +668,7 @@ def serve() -> None:
                     st = {"state": "enrolling", "text": "Recording your voice"}
                 elif time.time() - st.get("at", 0) > 6 and st.get("state") in ("reply", "done", "rejected", "error"):
                     st = {"state": "idle", "text": ""}
-                return self._send(200, {"ok": True, "mode": brain.mode, "status": st,
+                return self._send(200, {"ok": True, "mode": brain.mode, "status": st, "tasks": brain.tasks.visible(),
                                          "listen": max(0.0, round(brain.followup_until - time.time(), 1))})
             self._send(404, {"ok": False})
 

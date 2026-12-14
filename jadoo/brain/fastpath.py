@@ -180,6 +180,15 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     c = re.sub(r"[,\s]+please$", "", re.sub(r"^please[,\s]+", "", c))
     running = context.get("running_apps", [])
 
+    # Task tracker: "what are my tasks", "task status", "cancel task 3"
+    if re.fullmatch(r"(?:what(?:'s| is| are)? (?:my |the )?(?:tasks?|running|in progress|going on)(?: status)?|"
+                    r"(?:tasks?|task status|status of (?:my |the )?tasks?|show (?:my )?tasks?|what(?:'s|s| is) running)"
+                    r"|how are my tasks(?: going)?)", c):
+        return [{"action": "tasks_status"}]
+    m = re.fullmatch(r"(?:cancel|stop|kill) task(?: number)? (\d+)", c)
+    if m:
+        return [{"action": "cancel_task", "id": m.group(1)}]
+
     # Gold CX triage and issue navigation ("gold cx", "issue 666", "ticket 12666")
     if re.fullmatch(r"(?:open |start |check |run |do )?gold[ -]?(?:c\.? ?x\.?|see ?ex|cee ?ex|c x|seeks)(?: issues?)?", c):
         return [{"action": "gold_cx"}]
