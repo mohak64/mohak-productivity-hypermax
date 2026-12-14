@@ -24,7 +24,9 @@ FILE = Path.home() / ".jadoo" / "learned.json"
 CONTEXTUAL = re.compile(r"\b(this|that|these|those|it|its|here|there|same|again|previous|back|last|"
                         r"current|selected|above|below|first|second|third|next one|him|her|them)\b", re.I)
 # Actions whose arguments are one-off content.
-NOT_LEARNABLE = {"say", "type_text", "slack_message", "agent_task", "start_typing"}
+# press_keys: what a key does depends on what is focused at that moment (a misheard "Sachin" once
+# became "press Enter in Chrome" and was learned).
+NOT_LEARNABLE = {"say", "type_text", "slack_message", "agent_task", "start_typing", "press_keys"}
 FUZZY = 0.92
 
 TEACH = re.compile(r"(?:when(?:ever)?|if)\s+i\s+say\s+[\"']?(.+?)[\"']?\s*(?:,|then|you should|please|jadoo)\s*"
@@ -67,7 +69,9 @@ def lookup(command: str) -> tuple[str, list[dict]] | None:
 
 
 def learnable(command: str, actions: list[dict]) -> bool:
-    return (bool(actions) and not CONTEXTUAL.search(command)
+    # a single word is too likely a mishearing to become a permanent shortcut (names taught with
+    # "when I say …" are fine: that path uses remember(named=True) directly)
+    return (bool(actions) and len(normalise(command).split()) >= 2 and not CONTEXTUAL.search(command)
             and normalise(command) not in _load().get("_forgotten", {}).get("actions", [])
             and all(a.get("action") not in NOT_LEARNABLE for a in actions))
 

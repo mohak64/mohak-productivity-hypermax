@@ -207,6 +207,9 @@ class Learned(unittest.TestCase):
         self.assertTrue(learned.learnable("open paradev settings", [{"action": "menu_click"}]))
         self.assertFalse(learned.learnable("search this on youtube", [{"action": "open_url"}]))
         self.assertFalse(learned.learnable("message rutvik hi", [{"action": "slack_message"}]))
+        self.assertFalse(learned.learnable("sachin", [{"action": "press_keys"}]))      # misheard word + keypress
+        self.assertFalse(learned.learnable("open settings", [{"action": "press_keys"}]))
+        self.assertFalse(learned.learnable("monitor", [{"action": "move_window"}]))    # single word
 
     def test_replay_and_forget(self):
         learned.remember("open the Wikipedia page for gold", [{"action": "open_url", "url": "u"}])

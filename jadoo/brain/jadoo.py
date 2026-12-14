@@ -34,6 +34,7 @@ def via_service(text: str) -> dict | None:
 
 def enroll(argv: list[str]) -> int:
     """jadoo enroll            start recording the owner's voice (next 10 phrases)
+       jadoo enroll more       add 10 more phrases to the existing voiceprint
        jadoo enroll status     show progress / calibration
        jadoo enroll cancel"""
     action = argv[0] if argv else "start"

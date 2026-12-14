@@ -111,6 +111,9 @@ one", "send that to X too", "play it" refer to what is on screen or what was jus
 Rules: do exactly what was asked, nothing extra. Several steps are fine ("open Chrome and move it to the
 monitor" = open_app then move_window with app). Never invent apps that do not exist.
 
+A single word that is not an app, contact or known command (speech recognition often turns noise or a
+cut-off phrase into a random word or name) is NOT a command: return no actions.
+
 When to stay silent (return an EMPTY actions list, no say): the owner is often talking to teammates near the
 mic, and speech recognition can start a sentence with something that sounds like "Jadoo". If the text is
 not an instruction for you (he is talking ABOUT Jadoo, chatting with someone, thinking aloud, giving

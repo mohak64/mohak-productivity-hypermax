@@ -240,10 +240,13 @@ class Brain:
             self.voice_ready.wait(timeout=60)
             if self.voice is None:
                 return {"ok": False, "error": "voice model not available"}
-            if action == "start":
-                self.voice.reset()
-                self.voice.cfg, self.voice.print = {}, None
-                self.enroll_target = count
+            if action in ("start", "more"):
+                if action == "start":
+                    self.voice.reset()
+                    self.voice.cfg, self.voice.print = {}, None
+                    self.enroll_target = count
+                else:  # add samples to the existing voiceprint (e.g. short commands said normally)
+                    self.enroll_target = self.voice.sample_count() + count
                 self.last_enroll = time.time()
                 self.mode = "enrolling"
                 log(f"enrollment started ({count} phrases)")
@@ -335,6 +338,8 @@ class Brain:
                 n = self.voice.sample_count()
                 log(f"enrollment sample {n}/{self.enroll_target} {'kept' if kept else 'too short, skipped'}")
                 if n >= self.enroll_target:
+                    for f in ("enroll.npy", "adapted.npy"):
+                        (HOME / "voice" / f).unlink(missing_ok=True)  # rebuilt from the new samples
                     cfg = self.voice.finalize()
                     self.mode = "command"
                     log(f"enrollment done: {cfg}")
