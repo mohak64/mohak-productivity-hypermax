@@ -115,6 +115,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 
 29. **A Slack leave message took 11 agent tasks and came out with the cc line twice.** "Open leave tracker on Slack and type a message" went to the screen agent, then every dictated sentence became its own 7–16 s agent task; the agent asked to confirm Shift+Enter (a new line) and Enter to pick an @-suggestion; queued tasks each added the cc line. Now: `slack_message` with no text opens the channel (Slack's ⌘K switcher when it isn't a contact) and dictation types each phrase straight into the box; "Jadoo, tag wealth and lending devs" inserts a real mention (types @handle, picks with Tab, never Enter); "Jadoo, fix the grammar / reframe" rewrites the draft with Claude (~2.5 s), keeping cc lines as real mentions; "send" posts and ends. Shift+Enter is never risky, the agent picks suggestions with Tab, blocked steps are logged to `~/.jadoo/guard.log`, and the confirm question says what the step is ("Should I press Enter in Slack? Say confirm").
 
+30. **"Delete last line" answered "I don't have that shortcut".** A typed reply via the planner dropped Slack draft mode, so the phrase reached the shortcut-forget rule (`delete|remove <name>`). Now: forgetting needs "forget" or the word "shortcut"; an editing phrase outside typing mode edits the focused box (with "Jadoo", or 3+ words when ambient); typing/pressing keys into the draft keeps draft mode; "open chat with X" only opens the chat (dictation starts only when asked to type/message), never ⌘K + name + Enter.
+
 ## Permissions
 
 Jadoo: Microphone, Speech Recognition, Accessibility. Python (the brain): Accessibility, Automation → System Events. cua-driver (agent): Accessibility, Screen Recording. Dictation on.

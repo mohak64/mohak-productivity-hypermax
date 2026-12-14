@@ -87,9 +87,10 @@ Actions (use exact app names from running_apps when the app is running; otherwis
   into the front app; with search, the n-th item matching it ("paste the link I copied from Grafana").
 - polish_text {}: fix the grammar / reframe / make the English better of the text in the focused box
   (Slack draft, prompt). Never use agent_task to rewrite a draft.
-- slack_message {to, text}: "open leave tracker on Slack and type a message" = slack_message with
-  text "" (it opens the channel, even one not in contacts, and everything he says next is typed there
-  until he says send). Never an agent_task for opening a Slack channel or typing a message. Otherwise:
+- slack_message {to, text, dictate?}: "open leave tracker on Slack and type a message" = slack_message
+  with text "" and dictate true (it opens the channel, even one not in contacts, and everything he says
+  next is typed there until he says send). "open chat with X" / "chat with X" = slack_message with text ""
+  and NO dictate: just open it. Never ⌘K + typing a name + Enter. Never an agent_task for opening a Slack channel or typing a message. Otherwise:
   draft a Slack message to a person or channel from the contacts list (use
   the contact's name as "to"; "text" is exactly what the owner wants to say, cleaned of filler words but not
   reworded). It is only typed, not sent: the owner says "send" afterwards. Use for "message X", "tell X

@@ -35,7 +35,8 @@ FUZZY = 0.92
 
 TEACH = re.compile(r"(?:when(?:ever)?|if)\s+i\s+say\s+[\"']?(.+?)[\"']?\s*(?:,|then|you should|please|jadoo)\s*"
                    r"(?:then\s+|you should\s+|please\s+)?(.+)", re.I)
-FORGET = re.compile(r"(?:forget|delete|remove)\s+(?:the\s+)?(?:shortcut\s+)?[\"']?(.+?)[\"']?(?:\s+shortcut)?", re.I)
+# "forget X" or "delete/remove the shortcut X" — never a bare "delete …" ("delete last line" is an edit)
+FORGET = re.compile(r"(?:forget\s+(?:the\s+)?(?:shortcut\s+)?|(?:delete|remove)\s+(?:the\s+)?shortcut\s+)[\"']?(.+?)[\"']?(?:\s+shortcut)?", re.I)
 LIST = re.compile(r"(?:what|which|list)\b.*\b(?:shortcuts?|commands?)\b.*|(?:list|show)\s+(?:my\s+)?shortcuts?", re.I)
 
 

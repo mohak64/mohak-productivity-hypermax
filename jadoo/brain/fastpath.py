@@ -98,6 +98,13 @@ def slack_plan(command: str) -> list[dict] | None:
     Keeps the original capitalisation of the message text."""
     import contacts
     c = command.strip(" .!?")
+    # "open chat with Ritwik" / "chat with Ritwik": just open the conversation (never ⌘K + Enter)
+    m = re.fullmatch(r"(?:open\s+)?(?:the\s+|a\s+|my\s+)?(?:slack\s+)?(?:chat|dm|conversation)\s+(?:with\s+)?(.+?)"
+                     r"(?:\s+(?:on|in)\s+slack)?", c, re.I)
+    if m:
+        who = contacts.find(m.group(1))
+        if who:
+            return [{"action": "slack_message", "to": who["name"], "text": ""}]
     m = re.fullmatch(r"(?:send\s+)?(?:a\s+)?(?:slack\s+)?(?:message|msg|ping|text|slack|tell|ask|dm)\s+(?:to\s+)?(.+)",
                      c, re.I)
     if not m:

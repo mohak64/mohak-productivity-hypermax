@@ -276,6 +276,11 @@ class DraftEditing(unittest.TestCase):
         for s in ("Hi team I am taking leave today", "delete the file from the server", "clear the cache on prod"):
             self.assertIsNone(drafting.edit_plan(s), s)
 
+    def test_edit_is_not_forget_shortcut(self):  # 14 Dec: "delete last line" -> "I don't have that shortcut"
+        self.assertIsNone(learned.FORGET.fullmatch("delete last line"))
+        self.assertTrue(learned.FORGET.fullmatch("forget focus mode"))
+        self.assertTrue(learned.FORGET.fullmatch("delete the shortcut focus mode"))
+
     def test_restart(self):
         for s in ("Jadoo restart", "Restart Jadoo", "restart yourself"):
             self.assertTrue(server.asks_restart(s), s)

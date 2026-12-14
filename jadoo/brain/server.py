@@ -629,6 +629,18 @@ class Brain:
             app_only, words = split_app(rest, ctx.get("running_apps", []))
             arm = app_only if app_only and not words.strip() else None  # "Jadoo, Paradev" + pause
             actions, how = fast_plan(rest, ctx), "fast"
+            edit = drafting.edit_plan(rest) if actions is None and (addressed or len(rest.split()) >= 3) else None
+            if edit is not None:  # "delete last line" outside typing mode: edit the focused text box
+                done = []
+                for k in edit:
+                    if k == ("polish",):
+                        done.append(run_action({"action": "polish_text"}))
+                    elif k == ("scratch",):
+                        press_keys("cmd+z"); done.append("undo")
+                    else:
+                        press_keys(k); done.append(k)
+                log(f"edit {drafting.normalise(rest)!r} in {ctx.get('frontmost_app')} -> {done}")
+                return {"ok": True, "mode": self.mode, "handled": True, "results": done}
             if actions is None and addressed and knowledge.RECALL.fullmatch(rest):
                 f = knowledge.facts()
                 say(("I remember: " + "; ".join(f[-5:])) if f else "Nothing yet. Say remember, and the fact")
@@ -786,6 +798,8 @@ class Brain:
                         self.typed_stack.clear()
                         self.mode = "typing"
                         self.last_typing = time.time()
+                        if a["action"] == "slack_message" and not a.get("text") and not a.get("dictate"):
+                            continue  # "open chat with X": just opened, nothing typed from now on
                         # a Slack message with text is a ready draft (only send/edit); without text the
                         # owner dictates it now, phrase by phrase, typed straight into the box
                         self.draft_only = a["action"] == "slack_message" and bool(a.get("text"))
@@ -805,7 +819,8 @@ class Brain:
                     and not any(str(r).startswith("ERROR") for r in results) and learned.learnable(rest, actions)):
                 log(f"learned {learned.remember(rest, actions)!r} -> {[a['action'] for a in actions]}")
             if (resume_mode and resume_mode[0] == "typing" and actions and self.mode == "command"
-                    and all(x["action"] in ("slack_mention", "polish_text") for x in actions)):
+                    and all(x["action"] in ("slack_mention", "polish_text", "type_text") or
+                            (x["action"] == "press_keys" and "return" not in x.get("keys", "")) for x in actions)):
                 self.mode, self.draft_only = resume_mode  # back to dictating in the same box
                 self.last_typing = time.time()
             out = {"ok": True, "mode": self.mode, "handled": True, "results": results,
