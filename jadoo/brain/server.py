@@ -47,6 +47,8 @@ CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do 
 CANCEL_WORDS = {"no", "cancel", "stop", "dont", "do not", "no thanks", "abort", "never mind", "nevermind"}
 CONFIRM_WAIT = 45     # seconds to answer a confirmation question before it is cancelled
 OWNER_TRUST = 60      # a too-short follow-up counts if the owner was clearly verified this recently
+FOLLOWUP = 10         # after a command works, keep listening this long without "Jadoo" (renewed by each one)
+STATE_FILE = HOME / "state.json"  # mode survives a brain restart (e.g. mid-dictation)
 MEMORY_SECONDS = 600  # short-term memory: what was said and done in the last 10 minutes
 RECENT_FILE = HOME / "recent.json"
 
@@ -141,6 +143,7 @@ class Brain:
     def __init__(self):
         self.planner = Planner()
         self.mode = "command"          # or "typing"
+        self.followup_until = 0.0
         self.last_typing = 0.0         # typing mode ends by itself after TYPING_IDLE seconds
         self.typing_proc = ""          # the app typing mode types into (process name)
         self.draft_only = False        # Slack draft: only send/clear/stop, never type conversation
@@ -156,6 +159,7 @@ class Brain:
         self.last_enroll = 0.0
         threading.Thread(target=self._load_voice, daemon=True).start()
         threading.Thread(target=self._routine_loop, daemon=True).start()
+        self.restore_state()
 
     def _gold_cx(self) -> None:
         """Background: list unreplied #gold-cx issues (headless Claude + the gold-cx skill, ~45 s),
@@ -266,6 +270,7 @@ class Brain:
             self.mode = "command"
             if status == "done":
                 subprocess.Popen(["afplay", "/System/Library/Sounds/Glass.aiff"])
+                self.followup_until = time.time() + FOLLOWUP  # "now show me the usage" needs no "Jadoo"
             elif status == "failed":
                 say("Couldn't do it. " + outcome.get("text", "")[:80])
 
@@ -282,7 +287,28 @@ class Brain:
             return False
         return said in heard or difflib.SequenceMatcher(None, said, heard).ratio() > 0.75
 
+    def save_state(self) -> None:
+        STATE_FILE.write_text(json.dumps({"at": time.time(), "mode": self.mode, "typing_proc": self.typing_proc,
+                                          "draft_only": self.draft_only, "last_typing": self.last_typing}))
+
+    def restore_state(self) -> None:
+        """After a restart, carry on typing/drafting if that was going on a moment ago."""
+        try:
+            s = json.loads(STATE_FILE.read_text())
+        except (OSError, json.JSONDecodeError):
+            return
+        if s.get("mode") == "typing" and time.time() - s.get("at", 0) < TYPING_IDLE:
+            self.mode, self.typing_proc, self.draft_only = "typing", s.get("typing_proc", ""), s.get("draft_only", False)
+            self.last_typing = time.time()
+            log(f"restored typing mode into {self.typing_proc} after restart")
+
     def handle(self, text: str, source: str, audio: str | None) -> dict:
+        try:
+            return self._handle(text, source, audio)
+        finally:
+            self.save_state()
+
+    def _handle(self, text: str, source: str, audio: str | None) -> dict:
         with self.lock:
             if source == "voice" and self.is_echo(text):
                 log(f"ignored own voice: {text!r}")
@@ -521,6 +547,9 @@ class Brain:
                    "seconds": round(time.time() - t0, 1)}
             if arm and self.mode != "typing":
                 out["arm"] = arm
+            elif actions and self.mode == "command" and not any(str(r).startswith("ERROR") for r in results):
+                self.followup_until = time.time() + FOLLOWUP  # keep listening without "Jadoo"
+                out["followup"] = FOLLOWUP
             return out
 
 
@@ -546,7 +575,8 @@ def serve() -> None:
 
         def do_GET(self):
             if self.path == "/health" and self._authorised():
-                return self._send(200, {"ok": True, "mode": brain.mode})
+                return self._send(200, {"ok": True, "mode": brain.mode,
+                                         "listen": max(0.0, round(brain.followup_until - time.time(), 1))})
             self._send(404, {"ok": False})
 
         def do_POST(self):

@@ -222,7 +222,14 @@ final class Listener: NSObject {
         URLSession.shared.dataTask(with: req) { data, _, _ in
             guard let data = data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let m = obj["mode"] as? String else { return }
-            self.q.async { if m != self.mode { self.mode = m } }
+            let listen = obj["listen"] as? Double ?? 0
+            self.q.async {
+                if m != self.mode { self.mode = m }
+                // a follow-up window opened by the brain on its own (e.g. after the screen agent finished)
+                if listen > 0, m == "command", self.armedUntil < Date().addingTimeInterval(listen - 1) {
+                    self.armedPrefix = "Jadoo"; self.armedUntil = Date().addingTimeInterval(listen); self.armedAudio = []
+                }
+            }
         }.resume()
     }
 
@@ -257,6 +264,9 @@ final class Listener: NSObject {
                 DispatchQueue.main.async { NSSound(named: kept ? "Tink" : "Funk")?.play() }
             }
             if let m = obj["mode"] as? String { self.q.async { self.mode = m } }
+            if let secs = obj["followup"] as? Double {  // keep listening without "Jadoo"; never borrow audio
+                self.q.async { self.armedPrefix = "Jadoo"; self.armedUntil = Date().addingTimeInterval(secs); self.armedAudio = [] }
+            }
             if let arm = obj["arm"] as? String {
                 self.q.async {
                     self.armedPrefix = arm.isEmpty ? "Jadoo" : "Jadoo " + arm

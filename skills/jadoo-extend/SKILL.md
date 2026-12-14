@@ -24,7 +24,8 @@ Read `docs/jadoo.md` (architecture + "why it's built this way") and `docs/jadoo-
 3. **Silent on success.** Speak only to ask or report failure (the mic hears Jadoo's own voice; `is_echo` is a backstop).
 4. **Name the target app's process** for window/keyboard actions; never act on "whatever is in front" unless the person said "this".
 5. **No private data in the repo**: contacts, IDs, tokens live in `~/.jadoo/`.
-6. Swift changes need `setup/build-jadoo-listener.sh` + `launchctl kickstart -k gui/$(id -u)/dev.hypermax.jadoo`; Python changes only a brain restart (`kill $(pgrep -f "brain/server[.]py")`).
+6. Never restart Jadoo while the owner is using it: wait for `/health` mode `command` and a quiet listener log.
+7. Swift changes need `setup/build-jadoo-listener.sh` + `launchctl kickstart -k gui/$(id -u)/dev.hypermax.jadoo`; Python changes only a brain restart (`kill $(pgrep -f "brain/server[.]py")`).
 
 ## Test (every change)
 - `./setup/test-jadoo.sh` must pass; add a test case in `jadoo/tests/test_jadoo.py` for every new phrasing or bug.

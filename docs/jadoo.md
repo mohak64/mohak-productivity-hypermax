@@ -28,6 +28,8 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 
 **Context:** every command that reaches Claude (tier 1 or the agent) comes with (a) a compact snapshot of the screen — front app, window title, browser tab title + URL, main visible controls/text (~0.5 s, no screenshot) — and (b) a rolling **10-minute memory** of what was said and done in every tier (`~/.jadoo/recent.json`, survives restarts). So "search this on YouTube", "now do the same for platinum", "go back to the page before", "send that to Ritesh too" work. Agent tasks within 10 minutes continue the same Claude session.
 
+**Follow-ups:** after a command works (or the screen agent finishes), Jadoo keeps listening for 10 s without "Jadoo" — "open Chrome and go to claude.ai" … "show me the usage". Each successful follow-up renews it; side talk gets no action from Claude and ends it. Follow-ups are voice-checked on their own audio (they never borrow the earlier "Jadoo" audio, so a colleague can't ride on the owner's voice).
+
 "Jadoo" works anywhere in a sentence (what follows the last "Jadoo" is the command) and alone ("Jadoo" … pause … "Chrome, monitor"). Talking *about* Jadoo is ignored: Claude returns no action and it stays silent.
 
 Menu bar: 🎙 listening · ⌨️ typing · 🤖 agent working · ❓ waiting for "confirm" · ⏺ recording your voice · ⏸ paused.
@@ -82,7 +84,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 15. **Gold CX** is owner-specific: the `gold-cx` skill lives in `~/.claude/skills/gold-cx/` (it holds company channel/user IDs, so it is not in this public repo). Two traps: `claude --allowedTools "a,b" "prompt"` reads the prompt as another tool (needs `--` before it), and Slack allows one attached draft per channel, so the skill also stores each draft in `~/.jadoo/gold-cx.json` for Jadoo to type in. Cursor "wouldn't open" earlier only because the brain had inherited `ELECTRON_RUN_AS_NODE=1` from a Paradev terminal; the brain now strips it.
 16. **Enrollment outliers**: the first real enrollment caught a 0.8 s stray sound as sample 1 (similarity 0.07 to the other nine, which scored 0.67–0.92). It dragged the threshold to the 0.30 floor. Enrollment now drops samples that match the rest below 0.4 (keeping at least five). Result: 9 samples, threshold 0.50, the owner 0.75–0.93, three other voices 0.06–0.15.
 17. **The voice lock rejected its owner** (27 of 40 commands in the first 10 minutes). Cause: people say "Jadoo" … pause … "Chrome laptop", so the check ran on the second phrase alone, often < 0.6 s ("Slack", "send") — too short to judge, or scoring 0.03–0.25, overlapping other voices (≤ 0.21). Fixes: (a) score only voiced audio (pauses removed); (b) threshold calibrated on 0.8 s clips (0.34); (c) the listener joins the bare "Jadoo" audio to the command it armed, so the check sees 2–3 s; (d) after a clear match, too-short follow-ups are trusted for 60 s (judgeable mismatches are still refused); (e) confident matches (≥ 0.5) adapt the voiceprint (rolling 30) so it learns how the owner sounds giving commands. Rejected phrases (last 20) are kept in `~/.jadoo/voice/rejected/` for tuning.
-18. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
+18. **A restart in the middle of dictation lost the rest of it** (the brain was restarted to apply a fix while the owner was dictating). The brain now saves its mode to `~/.jadoo/state.json` and restores typing/drafting after a restart; restarts should also wait until Jadoo is idle (mode `command`, listener quiet).
+19. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
 
 ## Permissions
 
