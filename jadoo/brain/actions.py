@@ -404,6 +404,12 @@ def cx_issues() -> list[dict]:
         return []
 
 
+def latest_cx_draft() -> dict | None:
+    """The most recently drafted Gold CX issue (for "open the draft")."""
+    drafted = [i for i in cx_issues() if i.get("status") == "drafted" or i.get("draft")]
+    return drafted[0] if drafted else None
+
+
 def find_cx_issue(spoken: str) -> dict | None:
     """'666' or '12666' -> the one issue whose Jira number ends with those digits."""
     digits = re.sub(r"\D", "", spoken)
@@ -416,7 +422,7 @@ def find_cx_issue(spoken: str) -> dict | None:
 def cx_issue(issue: str) -> str:
     """Open the issue's #gold-cx thread, click into its reply box and, if empty, type the saved draft."""
     import contacts
-    i = find_cx_issue(issue)
+    i = latest_cx_draft() if issue in ("", "latest", "draft") else find_cx_issue(issue)
     if not i:
         raise RuntimeError(f"no unique Gold CX issue matching {issue!r} (say 'Jadoo, Gold CX' first)")
     team = contacts.load().get("slack_team", "")

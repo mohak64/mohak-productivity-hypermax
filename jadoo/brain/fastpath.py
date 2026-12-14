@@ -189,6 +189,11 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     if m:
         return [{"action": "cancel_task", "id": m.group(1)}]
 
+    # "open the draft", "the draft in slack", "show me my draft" -> latest Gold CX draft
+    if re.fullmatch(r"(?:open |show |show me |go to |take me to )?(?:the |my )?(?:latest |last |cx |gold cx )?draft"
+                    r"(?: reply)?(?: in slack| on slack)?", c):
+        return [{"action": "cx_issue", "issue": "latest"}]
+
     # Gold CX triage and issue navigation ("gold cx", "issue 666", "ticket 12666")
     if re.fullmatch(r"(?:open |start |check |run |do )?gold[ -]?(?:c\.? ?x\.?|see ?ex|cee ?ex|c x|seeks)(?: issues?)?", c):
         return [{"action": "gold_cx"}]

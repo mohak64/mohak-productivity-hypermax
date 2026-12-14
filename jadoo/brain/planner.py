@@ -93,6 +93,11 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - Editing a CX draft: when a #gold-cx thread is on screen and the owner says remove/add/change/shorten/
   rephrase something, use agent_task with task: "In Slack, edit the draft reply in the open #gold-cx
   thread's reply box: <his instruction>. Keep the Status/Cause/Next format. Do not send."
+- Reading a terminal, log or panel ("what's in the Cursor terminal", "what does it say"): that is a
+  question about the screen; answer with say from the screen snapshot, or agent_task to read it. Never
+  press keys that toggle/close panels (ctrl+`, cmd+j…) unless he explicitly says open/close/hide.
+- A phrase may be the second half of a sentence split by a pause; if it starts mid-sentence, use the
+  recent history to understand it.
 - tasks_status {}: "what are my tasks / what's running / what happened to that task".
 - cancel_task {id}: "cancel task 3".
 - open_url {url}: open a website; use a Google search URL for "search for X".
@@ -160,6 +165,9 @@ def _prompt(command: str, context: dict) -> str:
     ctx = dict(context)
     screen, recent = ctx.pop("screen", None), ctx.pop("recent", None)
     parts = [f"Mac state: {json.dumps(ctx)}", f"Slack contacts: {contacts.names_for_prompt()}"]
+    import knowledge
+    if knowledge.for_prompt():
+        parts.append(f"Facts the owner asked you to remember (use them: links, names, where things are):\n{knowledge.for_prompt()}")
     if recent:
         parts.append(f"What the owner said and Jadoo did in the last 10 minutes (oldest first):\n{recent}")
     if screen:

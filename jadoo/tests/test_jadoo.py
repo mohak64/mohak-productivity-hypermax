@@ -111,6 +111,22 @@ class FastPath(unittest.TestCase):
         self.assertIsNone(plan("spotify on the left, ramesh on the right"))
 
 
+class Knowledge(unittest.TestCase):
+    def test_remember_and_forget(self):
+        import knowledge
+        with mock.patch.object(knowledge, "FILE", TMP / "knowledge.md"):
+            (TMP / "knowledge.md").unlink(missing_ok=True)
+            self.assertTrue(knowledge.REMEMBER.fullmatch("remember that my standup is at 11"))
+            knowledge.remember("my standup is at 11")
+            knowledge.remember("wealth stage pipeline is github.com/x/actions")
+            self.assertEqual(knowledge.forget("the standup"), 1)
+            self.assertEqual(len(knowledge.facts()), 1)
+
+    def test_draft_phrases(self):
+        for said in ("the draft in slack", "open the draft", "show me my draft"):
+            self.assertEqual(plan(said), [{"action": "cx_issue", "issue": "latest"}], said)
+
+
 class TaskTracker(unittest.TestCase):
     def test_phrases(self):
         for said in ("what are my tasks", "task status", "whats running", "how are my tasks going", "show tasks"):

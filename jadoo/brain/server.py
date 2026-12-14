@@ -31,6 +31,7 @@ from actions import LAST_SAID, front_process, mac_context, press_keys, process_n
 from agent import Agent
 from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
 from fastpath import fast_plan, split_app
+import knowledge
 import learned
 from tasks import Tasks
 import routines
@@ -48,6 +49,7 @@ CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do 
 CANCEL_WORDS = {"no", "cancel", "stop", "dont", "do not", "no thanks", "abort", "never mind", "nevermind"}
 CONFIRM_WAIT = 45     # seconds to answer a confirmation question before it is cancelled
 OWNER_TRUST = 60      # a too-short follow-up counts if the owner was clearly verified this recently
+FRAGMENT_JOIN = 10    # a phrase that meant nothing is joined to the next one if it comes this soon
 FOLLOWUP = 10         # after a command works, keep listening this long without "Jadoo" (renewed by each one)
 STATE_FILE = HOME / "state.json"  # mode survives a brain restart (e.g. mid-dictation)
 MEMORY_SECONDS = 600  # short-term memory: what was said and done in the last 10 minutes
@@ -145,6 +147,7 @@ class Brain:
         self.planner = Planner()
         self.mode = "command"          # or "typing"
         self.followup_until = 0.0
+        self.fragment: dict | None = None   # last phrase that meant nothing (maybe half a sentence)
         self.status = {"state": "idle", "text": "", "at": 0.0}  # what the floating bar shows
         self.last_typing = 0.0         # typing mode ends by itself after TYPING_IDLE seconds
         self.typing_proc = ""          # the app typing mode types into (process name)
@@ -300,7 +303,7 @@ class Brain:
         self.recent.add(self.agent.task, f"screen agent {status}: {outcome.get('text', '')}")
         tid = self.agent_task_id
         if tid is not None:
-            self.tasks.update(tid, {"confirm": "needs_confirm", "done": "done", "failed": "failed",
+            self.tasks.update(tid, {"confirm": "needs_confirm", "done": "done", "answer": "done", "failed": "failed",
                                     "stopped": "cancelled"}.get(status, "failed"), outcome.get("text", ""))
         if status != "confirm":
             self._next_agent()
@@ -311,6 +314,10 @@ class Brain:
             self.set_status("confirming", f"{outcome.get('text', '')}. Say confirm")
         else:
             self.mode = "command"
+            if status == "answer":  # the task asked for information: say it
+                say(outcome.get("text", "")[:300])
+                self.set_status("reply", outcome.get("text", ""))
+                self.followup_until = time.time() + FOLLOWUP
             if status == "done":
                 subprocess.Popen(["afplay", "/System/Library/Sounds/Glass.aiff"])
                 self.followup_until = time.time() + FOLLOWUP  # "now show me the usage" needs no "Jadoo"
@@ -485,9 +492,32 @@ class Brain:
 
             t0 = time.time()
             ctx = mac_context()
+            # A sentence split by a pause arrives as two phrases ("tell me what is" … "Cursor
+            # terminal"). If the previous phrase meant nothing and this one follows within a few
+            # seconds, decide on both together instead of acting on the second half alone.
+            frag = self.fragment
+            self.fragment = None
+            if frag and time.time() - frag["at"] < FRAGMENT_JOIN and fast_plan(rest, ctx) is None:
+                rest = f"{frag['text']} {rest}"
+                log(f"joined split sentence: {rest!r}")
             app_only, words = split_app(rest, ctx.get("running_apps", []))
             arm = app_only if app_only and not words.strip() else None  # "Jadoo, Paradev" + pause
             actions, how = fast_plan(rest, ctx), "fast"
+            if actions is None and knowledge.RECALL.fullmatch(rest):
+                f = knowledge.facts()
+                say(("I remember: " + "; ".join(f[-5:])) if f else "Nothing yet. Say remember, and the fact")
+                return {"ok": True, "mode": self.mode, "handled": True, "results": f or ["nothing remembered"]}
+            if actions is None and knowledge.REMEMBER.fullmatch(rest) and not learned.TEACH.fullmatch(rest):
+                fact = knowledge.REMEMBER.fullmatch(rest).group(1)
+                knowledge.remember(fact)
+                self.recent.add(rest, f"remembered: {fact}")
+                say("Got it")
+                return {"ok": True, "mode": self.mode, "handled": True, "results": [f"remembered: {fact}"]}
+            if actions is None and knowledge.FORGET.fullmatch(rest):  # a fact first; else falls through to shortcuts
+                n = knowledge.forget(knowledge.FORGET.fullmatch(rest).group(1))
+                if n:
+                    say(f"Forgot {n} thing{'s' if n > 1 else ''}")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": [f"forgot {n}"]}
             if actions is None and routines.parse(rest):  # "every weekday at 9, open Slack"
                 r = routines.parse(rest)
                 routines.add(r)
@@ -550,6 +580,8 @@ class Brain:
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["typed"]}
                 log(f"{rest!r} meant nothing; staying in {self.mode} mode")
                 return {"ok": True, "mode": self.mode, "handled": False}
+            if not actions:
+                self.fragment = {"text": rest, "at": t0}  # timed from when it was said
             said = [a.get("text", "") for a in actions if a["action"] == "say"]
             if said and all(a["action"] == "say" for a in actions):
                 self.set_status("reply", said[0])
@@ -584,7 +616,8 @@ class Brain:
                         continue
                     if a["action"] == "agent_task":
                         tid = self.start_agent(a.get("task") or rest, {"screen": ctx.get("screen") or screen_snapshot(),
-                                                                       "recent": ctx.get("recent") or self.recent.text()})
+                                                                       "recent": ctx.get("recent") or self.recent.text(),
+                                                                       "facts": knowledge.for_prompt()})
                         results[-1] = f"task {tid} " + ("queued" if self.tasks.get(tid)["state"] == "queued" else "started")
                         continue
                     if a["action"] == "tasks_status":
