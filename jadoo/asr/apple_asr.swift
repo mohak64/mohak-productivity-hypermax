@@ -71,7 +71,7 @@ Task {
             print(l.joined(separator: " "))
         }
     } else if args.count >= 3 {
-        await authorise()
+        if args[0] == "sf" { await authorise() }  // SpeechAnalyzer (st) doesn't need the SFSpeech grant
         for f in args[2...] {
             if args[0] == "sf" { await sf(args[1], f) }
             else if #available(macOS 26.0, *) { await st(args[1], f) }
