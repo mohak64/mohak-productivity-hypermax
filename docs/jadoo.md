@@ -12,7 +12,7 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 | "Jadoo, Slack, full screen" / "…, maximize" / "…, close" / "…, hide" | resize / quit / hide | 0 |
 | "Jadoo, Paradev on the monitor, Slack and Chrome on the laptop" / "Spotify on the left, Chrome on the right" / "Slack on the left of the monitor" | arranges several windows at once; two apps sent to one screen split left/right; halves and quarters use macOS's Window > Move & Resize | 0 |
 | hold **⌃⌥Space** and speak (no "Jadoo" needed), let go | **push-to-talk**: sent the moment you release; for noisy rooms or meetings | — |
-| "Jadoo, Paradev, type" (or just "Jadoo, type") | clicks into Paradev's agent prompt; everything you say is typed | 0 |
+| "Jadoo, Paradev, type" / "Jadoo, Chrome, type" / just "Jadoo, type" | types into the named app; plain "type" = the window in front (chat apps excepted: then Paradev). Paradev: clicks into the agent prompt | 0 |
 | while typing: "send" · "clear" · "stop" | Enter · empty the box · leave typing mode | 0 |
 | "Jadoo, Slack, Jane, can you review my PR" / "Jadoo, tell Jane that …" | opens the DM by Slack ID and types a **draft**; "send" sends it | 0 |
 | "Jadoo, Paradev, open settings" | anything else for a named app goes to Claude | 1 |
@@ -30,7 +30,7 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 
 **Context:** every command that reaches Claude (tier 1 or the agent) comes with (a) a compact snapshot of the screen — front app, window title, browser tab title + URL, main visible controls/text (~0.5 s, no screenshot) — and (b) a rolling **10-minute memory** of what was said and done in every tier (`~/.jadoo/recent.json`, survives restarts). So "search this on YouTube", "now do the same for platinum", "go back to the page before", "send that to Ritesh too" work. Agent tasks within 10 minutes continue the same Claude session.
 
-**Follow-ups:** after a command works (or the screen agent finishes), Jadoo keeps listening for 10 s without "Jadoo" — "open Chrome and go to claude.ai" … "show me the usage". Each successful follow-up renews it; side talk gets no action from Claude and ends it. Follow-ups are voice-checked on their own audio (they never borrow the earlier "Jadoo" audio, so a colleague can't ride on the owner's voice).
+**Follow-ups:** after a command works (or the screen agent finishes), Jadoo keeps listening for 20 s without "Jadoo" — "open Chrome and go to claude.ai" … "show me the usage". Each successful follow-up renews it; side talk gets no action from Claude and ends it. Follow-ups are voice-checked on their own audio (they never borrow the earlier "Jadoo" audio, so a colleague can't ride on the owner's voice).
 
 "Jadoo" works anywhere in a sentence (what follows the last "Jadoo" is the command) and alone ("Jadoo" … pause … "Chrome, monitor"). Talking *about* Jadoo is ignored: Claude returns no action and it stays silent.
 
@@ -122,3 +122,9 @@ Test anything that sends or deletes in your **own** Slack DM or a scratch TextEd
 - Speech is English (India) on-device; change `Locale(identifier:)` in `main.swift` for another accent.
 - The agent costs Claude Code usage and takes 5–60 s; simple commands never reach it.
 - One external monitor; "monitor" = first non-built-in display.
+
+## Open items (as of 2026-12-14)
+- **Voice:** owner wants a pleasant, caring female voice. Chosen: Kokoro-82M via `kokoro-onnx` (MIT; Apache-2.0 model; runs locally). `kokoro` itself fails to build on Python 3.13 (spaCy). `kokoro-onnx` 0.6.1 is installed in the venv but not wired yet: needs `kokoro-v1.0.onnx` + `voices-v1.0.bin` (GitHub releases of thewh1teagle/kokoro-onnx), voice `af_heart` (or let the owner pick from af_heart/af_bella/af_nicole/bf_emma samples), output via `afplay -v` at `VOICE_LEVEL`, keep `say` as fallback.
+- **"Jadoo Island" UI redesign** (designed, not built): lives in the MacBook notch, morphs out with spring animations, living colour orb reacting to mic level, live waveform, rotating gradient rim, screen-edge glow while the agent controls the screen, confirm card with buttons. SwiftUI hosted in an NSPanel.
+- **Agent speed:** stream partial output / batch steps / try a faster agent model.
+- **Second voice recording** ("jadoo enroll more") optional now that adaptation lifted the owner's scores to ~0.7–0.8.

@@ -76,6 +76,12 @@ class FastPath(unittest.TestCase):
         self.assertEqual(brief(plan("Slack close")), [("quit_app", "Slack", None)])
         self.assertIsNone(plan("Paradev, open settings"))  # goes to Claude with the app identified
 
+    def test_typing_follows_front_app(self):
+        ctx = lambda front: {"running_apps": RUNNING, "frontmost_app": front}
+        self.assertEqual(fastpath.fast_plan("type", ctx("Google Chrome")), [{"action": "start_typing", "app": "Google Chrome"}])
+        self.assertEqual(fastpath.fast_plan("type", ctx("Slack")), [{"action": "start_typing", "app": "Paradev"}])
+        self.assertEqual(fastpath.fast_plan("type", ctx("Paradev")), [{"action": "start_typing", "app": "Paradev"}])
+
     def test_typing_defaults_to_paradev(self):
         for said in ("type", "start typing", "I want to give a prompt", "type in paradev please"):
             self.assertEqual(brief(plan(said)), [("start_typing", "Paradev", None)], said)

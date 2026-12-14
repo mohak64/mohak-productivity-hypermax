@@ -70,8 +70,8 @@ Actions (use exact app names from running_apps when the app is running; otherwis
   Toggle Full Screen), Window(Minimize, Fill, Center), Help(Documentation, Keyboard Shortcuts).
 - press_keys {keys, app?}: e.g. "cmd+t", "cmd+w", "return", "escape", "ctrl+shift+up".
 - type_text {text, press_enter?, app?}: type text into the focused field.
-- start_typing {app?}: the owner wants to dictate into an app. If he does not clearly name another app, it
-  is ALWAYS Paradev (where his Claude Code session is) — never pick the app that happens to be in front. Use for "start typing", "I want to give a prompt", "let me type".
+- start_typing {app?}: the owner wants to dictate into an app. Without a named app it is the app in
+  front (Chrome, Paradev, Cursor…), except chat apps (Slack, WhatsApp, Mail…) where it is Paradev. Use for "start typing", "I want to give a prompt", "let me type".
 - slack_message {to, text}: draft a Slack message to a person or channel from the contacts list (use
   the contact's name as "to"; "text" is exactly what the owner wants to say, cleaned of filler words but not
   reworded). It is only typed, not sent: the owner says "send" afterwards. Use for "message X", "tell X

@@ -175,6 +175,16 @@ def arrange_plan(c: str, running: list[str]) -> list[dict] | None:
     return plan
 
 
+CHAT_APPS = {"Slack", "WhatsApp", "Messages", "Mail", "Microsoft Teams", "Discord", "Telegram", "Microsoft Outlook"}
+
+
+def typing_target(context: dict) -> str:
+    """"type" with no app: the window in front (Chrome, Paradev, Cursor…), except chat apps — a stray
+    "type" must never start dictating into someone's DM — where it falls back to Paradev."""
+    front = (context or {}).get("frontmost_app") or ""
+    return "Paradev" if not front or front in CHAT_APPS or front in ("Superset", "Jadoo") else front
+
+
 def fast_plan(command: str, context: dict) -> list[dict] | None:
     c = command.lower().strip(" .,!?")
     c = re.sub(r"[,\s]+please$", "", re.sub(r"^please[,\s]+", "", c))
@@ -233,7 +243,7 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     # start typing / dictation into Paradev
     if re.fullmatch(FILLER + r"(?:type|typing|start typing|i want to (?:start typing|type|give (?:a |the )?prompt)|let me type|"
                     r"take (?:my )?dictation|type for me|start dictation)", c):
-        return [{"action": "start_typing", "app": "Paradev"}]
+        return [{"action": "start_typing", "app": typing_target(context)}]
 
 
     # move [app] to the laptop/monitor  |  take/send/put/shift ... to ...
