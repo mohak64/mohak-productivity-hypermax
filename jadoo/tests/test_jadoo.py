@@ -343,6 +343,7 @@ class SlackActivity(unittest.TestCase):
         self.assertEqual(fastpath.fast_plan("show me the activity", {}), [{"action": "slack_do", "op": "activity"}])
 
     def test_spoken_summary(self):
+        import actions
         self.assertEqual(actions.activity_summary("New mention from Chethan Chowdry in thread in #gold-cx: any update. At 1:15 PM."),
                          "Chethan Chowdry in #gold-cx")
         self.assertEqual(actions.activity_summary("New message from Mohd Haider Raza in @Mohd Haider Raza: Hi. At 4:11 PM."),
