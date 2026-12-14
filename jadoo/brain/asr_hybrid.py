@@ -14,6 +14,8 @@ def is_hinglish(apple_text: str, whisper_text: str) -> bool:
 def choose(apple_text: str, whisper_text: str, wake=re.compile(r"\b(?:ja+\s?d(?:o+|u+|ue|ew)|judo)\b", re.I)) -> str:
     if not whisper_text.strip() or is_hinglish(apple_text, whisper_text):
         return apple_text
+    if len(whisper_text.split()) > 2 * len(apple_text.split()) + 3:
+        return apple_text  # far more words than Apple heard: likely invented, not a better hearing
     if wake.search(whisper_text) and not wake.search(apple_text):
         whisper_text = wake.sub("", whisper_text).strip(" ,.")  # the vocabulary hint leaking in: never invent a wake word
     return whisper_text

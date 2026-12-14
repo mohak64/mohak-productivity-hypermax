@@ -36,7 +36,10 @@ class SecondPass:
         try:
             import mlx_whisper
             import numpy as np
-            mlx_whisper.transcribe(np.zeros(16000, dtype=np.float32), path_or_hf_repo=REPO_ID, language="en")
+            rng = np.random.default_rng(0)
+            for secs in (2, 5, 9):  # real phrase lengths: the first real phrase was >1.5 s after a 1 s warm-up
+                noise = (rng.standard_normal(16000 * secs) * 0.003).astype(np.float32)
+                mlx_whisper.transcribe(noise, path_or_hf_repo=REPO_ID, language="en", condition_on_previous_text=False)
             self.ready.set()
             self.log("second-pass ASR ready (whisper large-v3-turbo)")
         except Exception as e:
@@ -79,6 +82,12 @@ class SecondPass:
     def refine(self, apple_text: str, wav: str | None, record: bool = True) -> str:
         """The better text for this phrase, or Apple's when Whisper is off, not ready, slow or fails."""
         if not (self.enabled and self.ready.is_set() and wav and Path(wav).exists()) or self.busy.is_set():
+            return apple_text
+        import re
+        words = re.sub(r"\b(?:(?:hey|hi|ok|okay)[,\s]+)?(?:ja+\s?d(?:o+|u+|ue|ew)|judo)\b", " ", apple_text, flags=re.I).split()
+        if len(words) < 2:
+            # a bare "Jadoo" (it arms the next phrase) or one word: Whisper invents words on so little
+            # audio ("Jadoo" became "Jadoo, Close, Like." on 14 Dec) and Apple is reliable here
             return apple_text
         if is_hinglish(apple_text, ""):
             # Whisper on Hindi audio grinds to the 1.5 s limit and loses anyway (14 Dec benchmark):

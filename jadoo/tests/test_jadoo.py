@@ -303,6 +303,9 @@ class SecondPassChoice(unittest.TestCase):  # cases from the 14 Dec benchmark
         self.assertEqual(asr_hybrid.choose("Kya scene Hai Sab Theek hain na", "There is a scene. Thanks."),
                          "Kya scene Hai Sab Theek hain na")
 
+    def test_no_invented_words(self):  # 14 Dec: a bare "Jadoo" came back as "Jadoo, Close, Like."
+        self.assertEqual(asr_hybrid.choose("Jadoo", "Jadoo, close, like, close the window and go back to Slack now."), "Jadoo")
+
     def test_never_invents_wake_word(self):  # the vocabulary hint once leaked "Jadoo," into a sentence
         self.assertNotIn("Jadoo", asr_hybrid.choose("open the monitor settings", "Jadoo, open the monitor settings."))
 
