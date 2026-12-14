@@ -75,6 +75,32 @@ def _front_and_windows(proc: str) -> tuple[str, int]:
     return front, int(n or 0)
 
 
+def _bring_front(app: str, proc: str) -> None:
+    """Make the app the one the owner sees. `open -a` from a background app (Jadoo is a menu-bar
+    app) often launches it BEHIND the current window on recent macOS, so: activate it, unhide it,
+    un-minimise its windows, make its process frontmost and raise its main window."""
+    a, p = app.replace('"', ""), proc.replace('"', "")
+    _osascript(f'''try
+        tell application "{a}" to activate
+    end try
+    tell application "System Events"
+        if exists process "{p}" then
+            set visible of process "{p}" to true
+            tell process "{p}"
+                try
+                    repeat with w in windows
+                        if value of attribute "AXMinimized" of w is true then set value of attribute "AXMinimized" of w to false
+                    end repeat
+                end try
+                set frontmost to true
+                try
+                    perform action "AXRaise" of window 1
+                end try
+            end tell
+        end if
+    end tell''')
+
+
 def _activate(app: str, need_window: bool = False) -> str:
     """Open/bring the app forward; returns its System Events process name. With need_window,
     also waits (up to 15 s, e.g. a cold start of Cursor) until the app has a window, so a
@@ -89,8 +115,16 @@ def _activate(app: str, need_window: bool = False) -> str:
     except RuntimeError:
         pass
     subprocess.run(["open", "-a", app], check=True, capture_output=True, timeout=20)
-    deadline = time.time() + (15 if need_window else 3)
+    started = time.time()
+    deadline = started + (15 if need_window else 3)
+    next_push = started + 0.5
     while time.time() < deadline:
+        if time.time() >= next_push:
+            try:  # launched but not in front yet: bring it forward ourselves (again while it starts up)
+                _bring_front(app, proc)
+            except RuntimeError:
+                pass
+            next_push = time.time() + 0.8
         try:
             front, wins = _front_and_windows(proc)
             wins = wins if need_window else 1
@@ -103,6 +137,10 @@ def _activate(app: str, need_window: bool = False) -> str:
         time.sleep(0.1)
     if need_window:
         raise RuntimeError(f"{app} has no window to move")
+    try:
+        _bring_front(app, proc)  # one last push before giving up
+    except RuntimeError:
+        pass
     return proc
 
 
@@ -116,8 +154,20 @@ def _window_tools(*args: str) -> str:
 # ---------------------------------------------------------------- actions
 
 def open_app(app: str) -> str:
-    _activate(app)
-    return f"opened {app}"
+    proc = _activate(app)
+    try:
+        front, _ = _front_and_windows(proc)
+    except RuntimeError:
+        front = ""
+    if front != proc:
+        _bring_front(app, proc)
+        time.sleep(0.3)
+        try:
+            front, _ = _front_and_windows(proc)
+        except RuntimeError:
+            front = ""
+    # say what really happened: "opened" only when it is the app in front
+    return f"opened {app}" if front == proc else f"opened {app}, but {front or 'another app'} stayed in front"
 
 
 def quit_app(app: str) -> str:
@@ -332,7 +382,12 @@ def slack_message(to: str, text: str = "") -> str:
     kind = "channel" if c.get("channel") or c["slack"].startswith(("C", "G")) else "user"
     subprocess.run(["open", f"slack://{kind}?team={team}&id={c['slack']}"], check=True, timeout=20)
     proc = _process_name("Slack")
-    for _ in range(40):  # Slack to the front (cold start can take a few seconds)
+    for n in range(40):  # Slack to the front (cold start can take a few seconds)
+        if n == 4:  # 0.6 s and still behind: push it forward (a background app's `open` may not)
+            try:
+                _bring_front("Slack", proc)
+            except RuntimeError:
+                pass
         try:
             if _osascript('tell application "System Events" to get name of first process whose frontmost is true') == proc:
                 break
@@ -432,6 +487,12 @@ def clipboard_paste(n: int | str = 1, search: str = "") -> str:
 def open_url(url: str, app: str | None = None) -> str:
     """Open a link, in a given browser when asked ("Google Chrome"), else the default one."""
     subprocess.run(["open", "-a", app, url] if app else ["open", url], check=True, timeout=20)
+    if app:
+        time.sleep(0.4)
+        try:
+            _bring_front(app, _process_name(app))  # the new tab is useless behind another window
+        except RuntimeError:
+            pass
     return f"opened {url[:80]}" + (f" in {app}" if app else "")
 
 
