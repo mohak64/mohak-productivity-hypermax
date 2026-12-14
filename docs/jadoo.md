@@ -18,6 +18,7 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 | "Jadoo, stop the music" / "pause" / "play" / "next" / "previous" / "louder" / "quieter" / "mute" | Spotify or Apple Music (whichever runs, or "Jadoo, Spotify, pause") and system volume, instantly | 0 |
 | "Jadoo, stop" | stops the agent / typing if one is running; otherwise pauses the music | — |
 | "Jadoo, when I say focus mode, close Slack and open Paradev on the monitor" | saves a **named shortcut**; "Jadoo, focus mode" runs all of it with no AI. "forget focus mode", "what shortcuts do you know" | learned |
+| "Jadoo, every weekday at 9, open Slack and Paradev on the monitor" | a **routine**: runs by itself at that time, as if you said it (missed by ≤10 min while asleep: still runs). "what routines do I have", "delete the 9 o'clock routine" | routine |
 | any command Claude worked out before (same or nearly the same words) | **replayed with no AI** (~0.5 s instead of ~3 s) | learned |
 | when asked "… Confirm?": "confirm" / "no" | run / cancel the irreversible step | — |
 
@@ -52,6 +53,7 @@ mic ─► Jadoo.app (Swift, menu bar)                       brain (Python, star
 | `jadoo/brain/actions.py` | the whitelisted actions (open, move, type, menu, keys, Slack draft, …) + `screen_snapshot()` |
 | `jadoo/brain/contacts.py` | `~/.jadoo/contacts.json` lookup (fuzzy, spoken aliases) |
 | `jadoo/brain/voice_lock.py` | enrollment, calibration, verification |
+| `jadoo/brain/routines.py` | routines: parse "every <day> at <time>, <command>", schedule, `~/.jadoo/routines.json` |
 | `jadoo/brain/learned.py` | learned shortcuts: automatic (from successful Claude plans) and named ("when I say …"), `~/.jadoo/learned.json` |
 | `setup/install-jadoo.sh` | venv + deps, builds Jadoo.app, LaunchAgent (starts at login) |
 

@@ -31,6 +31,7 @@ from agent import Agent
 from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
 from fastpath import fast_plan, split_app
 import learned
+import routines
 from planner import Planner, PlannerError
 
 HOME = Path.home() / ".jadoo"
@@ -151,6 +152,22 @@ class Brain:
         self.enroll_target = 0
         self.last_enroll = 0.0
         threading.Thread(target=self._load_voice, daemon=True).start()
+        threading.Thread(target=self._routine_loop, daemon=True).start()
+
+    def _routine_loop(self) -> None:
+        """Runs due routines as if the owner had said them; waits (up to 2 min) if Jadoo is busy."""
+        while True:
+            time.sleep(20)
+            try:
+                for r in routines.due():
+                    for _ in range(24):
+                        if self.mode == "command":
+                            break
+                        time.sleep(5)
+                    log(f"routine: {routines.describe(r)}")
+                    self.handle("Jadoo " + r["command"], "text", None)
+            except Exception as e:
+                log(f"routine error: {e}")
 
     def _load_voice(self) -> None:
         try:
@@ -340,6 +357,20 @@ class Brain:
             app_only, words = split_app(rest, ctx.get("running_apps", []))
             arm = app_only if app_only and not words.strip() else None  # "Jadoo, Paradev" + pause
             actions, how = fast_plan(rest, ctx), "fast"
+            if actions is None and routines.parse(rest):  # "every weekday at 9, open Slack"
+                r = routines.parse(rest)
+                routines.add(r)
+                self.recent.add(rest, f"saved routine: {routines.describe(r)}")
+                log(f"routine saved: {routines.describe(r)}")
+                say("Routine saved")
+                return {"ok": True, "mode": self.mode, "handled": True, "results": [routines.describe(r)]}
+            if actions is None and routines.LIST.fullmatch(rest):
+                say(routines.listing())
+                return {"ok": True, "mode": self.mode, "handled": True, "results": [routines.listing()]}
+            if actions is None and routines.DELETE.fullmatch(rest):
+                n = routines.delete(routines.DELETE.fullmatch(rest).group(1))
+                say(f"Deleted {n} routine{'s' if n != 1 else ''}" if n else "No routine like that")
+                return {"ok": True, "mode": self.mode, "handled": True, "results": [f"deleted {n}"]}
             teach = learned.TEACH.fullmatch(rest) if actions is None else None
             if teach:  # "when I say focus mode, close Slack and open Paradev"
                 name, body = teach.group(1).strip(), teach.group(2).strip()
