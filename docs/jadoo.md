@@ -34,7 +34,7 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 
 "Jadoo" works anywhere in a sentence (what follows the last "Jadoo" is the command) and alone ("Jadoo" … pause … "Chrome, monitor"). Talking *about* Jadoo is ignored: Claude returns no action and it stays silent.
 
-**Floating bar** (above every window, bottom-centre, draggable): dim dot when idle · **blue** + your live words while it hears you or waits for a follow-up · **purple** thinking · **orange** "Working: <task>" · **green** typing/draft · **yellow** "… Say confirm" · **teal** its spoken answer · grey "Not your voice". Menu bar: 🎙 listening · ⌨️ typing · 🤖 agent · ❓ confirm · ⏺ recording · ⏸ paused.
+**Jadoo Island** (`listener/Island.swift`, SwiftUI): idle it is a black capsule the shape of the MacBook notch (invisible); when active it springs out of the notch on the screen you're using, with a living colour orb that reacts to the mic, a live waveform, a rotating gradient rim, the words, and the task list as capsules below. While the screen agent drives, a soft animated glow runs around the screen edge. Confirm card has Confirm / Cancel buttons. (It replaced an earlier bottom pill: dim dot when idle · **blue** + your live words while it hears you or waits for a follow-up · **purple** thinking · **orange** "Working: <task>" · **green** typing/draft · **yellow** "… Say confirm" · **teal** its spoken answer · grey "Not your voice".) Menu bar: 🎙 listening · ⌨️ typing · 🤖 agent · ❓ confirm · ⏺ recording · ⏸ paused.
 
 **Tasks:** long jobs (screen agent, Gold CX, Cursor CX sessions) become numbered tasks shown in a list above the floating bar (⏳ running, ◌ queued, ❓ needs your OK, ✓ done with result, ✗ failed, for 90 s after finishing). You keep giving commands while they run; screen-agent tasks queue one at a time (two agents clicking would fight), background jobs run in parallel. "Jadoo, what are my tasks" speaks a summary, "Jadoo, cancel task 3" cancels one, "Jadoo, stop" stops the agent and its queue. `~/.jadoo/tasks.json` keeps the last 30.
 
@@ -125,6 +125,6 @@ Test anything that sends or deletes in your **own** Slack DM or a scratch TextEd
 
 ## Open items (as of 2026-12-14)
 - ~~Voice~~ done: Kokoro af_heart (`kokoro` itself fails to build on Python 3.13 because of spaCy; `kokoro-onnx` works).
-- **"Jadoo Island" UI redesign** (designed, not built): lives in the MacBook notch, morphs out with spring animations, living colour orb reacting to mic level, live waveform, rotating gradient rim, screen-edge glow while the agent controls the screen, confirm card with buttons. SwiftUI hosted in an NSPanel.
-- **Agent speed:** stream partial output / batch steps / try a faster agent model.
+- ~~Jadoo Island~~ done (`Island.swift`).
+- Agent speed: the agent now uses Sonnet (`JADOO_AGENT_MODEL`, measured 19.3 s vs 30.8 s on Opus for the same 11-step task) and reads windows as text. Next: fewer steps per browser task (they need prepare/read/click setup), streaming partial output.
 - **Second voice recording** ("jadoo enroll more") optional now that adaptation lifted the owner's scores to ~0.7–0.8.

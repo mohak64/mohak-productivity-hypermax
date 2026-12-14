@@ -98,8 +98,10 @@ struct Orb: View {
             blob(2, time: time)
             Circle().fill(Color.white.opacity(0.85)).frame(width: core, height: core).blur(radius: 1.5)
         }
+        .frame(width: 60, height: 60)          // room for the blur so it fades instead of clipping square
+        .compositingGroup()
+        .mask(RadialGradient(colors: [.white, .white, .clear], center: .center, startRadius: 4, endRadius: 30))
         .frame(width: 38, height: 38)
-        .drawingGroup()
     }
 }
 

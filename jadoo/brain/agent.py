@@ -10,6 +10,7 @@ Lifecycle: start(task) -> background run -> on_finish(outcome) with one of
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import uuid
 from pathlib import Path
 
 HOME = Path.home() / ".jadoo"
+AGENT_MODEL = os.environ.get("JADOO_AGENT_MODEL", "sonnet")  # measured: 1.8 s/step vs 2.8 s on Opus; "" = Claude Code default
 WORKDIR = HOME / "agent"
 BRAIN = Path(__file__).resolve().parent
 
@@ -37,10 +39,14 @@ SAFE_TOOLS = [
 SYSTEM_PROMPT = """You are Jadoo's hands on the owner's Mac. You get one task he spoke (transcribed, so
 expect small mishearings) and the current front window. Do it with the cua-driver tools.
 
-How to work: be fast. Start from the front window given to you unless the task names another app.
-Read narrowly (get_window_state with a query, max_elements), act by element_token, prefer invoke_menu
-for menu items, read again only to verify the result. Do not explore beyond the task. For web pages
-in Chrome use the browser_* tools.
+How to work: be fast — every step costs seconds. Start from the front window given to you unless the
+task names another app.
+- Read as TEXT: always pass "include_screenshot": false and a "query" (+ small "max_elements") to
+  get_window_state. Ask for a screenshot only when the text tree cannot show what you need (images,
+  canvas, an app that exposes nothing).
+- Act by element_token; prefer invoke_menu for menu items; for web pages in Chrome use browser_*.
+- When you already know the next few steps, do them in ONE run_steps call.
+- Verify once at the end, not after every step. Do not explore beyond the task.
 
 In Slack and other chat apps: to pick a person from an @-mention list, CLICK the suggestion (Enter
 counts as sending there). Clicking into or editing a message box is fine and needs no confirmation.
@@ -90,7 +96,7 @@ class Agent:
         claude = shutil.which("claude")
         if not claude:
             raise RuntimeError("Claude Code CLI ('claude') not found")
-        args = [claude, "-p", "--output-format", "json", "--effort", "low",
+        args = [claude, "-p", "--output-format", "json", "--effort", "low", *(["--model", AGENT_MODEL] if AGENT_MODEL else []),
                 "--mcp-config", str(_mcp_config()), "--strict-mcp-config", "--tools", "",
                 "--allowedTools", ",".join(f"mcp__cua-driver__{t}" for t in SAFE_TOOLS),
                 "--setting-sources", "", "--settings", _settings(),
