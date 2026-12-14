@@ -202,7 +202,7 @@ final class Listener: NSObject {
         let quiet = Date().timeIntervalSince(lastChange)
         if pttActive { return }  // holding the key: the release ends the phrase, not a pause
         // Dictating: allow a longer breath between words before the phrase is cut and typed.
-        if !transcript.isEmpty && quiet >= (mode == "typing" ? 1.3 : silenceToEnd) { finish(); return }
+        if !transcript.isEmpty && quiet >= (mode == "asr" ? 1.8 : mode == "typing" ? 1.3 : silenceToEnd) { finish(); return }
         // Recognition tasks are limited to about a minute; recycle idle ones early.
         if transcript.isEmpty && Date().timeIntervalSince(taskStarted) > 50 { newTask() }
     }
@@ -235,7 +235,7 @@ final class Listener: NSObject {
         armedAudio = []
         // Without "Jadoo" a phrase goes to the brain only in typing/enrolling/confirming, or with ambient
         // listening on (the brain then checks the voice and drops anything not meant for it, unlogged).
-        guard wake || ["typing", "enrolling", "confirming"].contains(mode) || (always && mode == "command") else { return }
+        guard wake || ["typing", "enrolling", "confirming", "asr"].contains(mode) || (always && mode == "command") else { return }
         lastSentAudio = voiceAudio
         let wav = writeWav(voiceAudio)
         send(text: outText, wav: wav, addressed: wake)
@@ -438,7 +438,7 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ n: Notification) { brain.stop() }
 
     func refresh(mode: String) {
-        let icons = ["typing": "⌨️", "enrolling": "⏺", "agent": "🤖", "confirming": "❓"]
+        let icons = ["typing": "⌨️", "enrolling": "⏺", "asr": "⏺", "agent": "🤖", "confirming": "❓"]
         item.button?.title = listener.paused ? "⏸" : (icons[mode] ?? "🎙")
     }
 

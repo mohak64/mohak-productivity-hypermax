@@ -31,6 +31,7 @@ from actions import LAST_SAID, front_process, in_call, restart_self, mac_context
 from agent import Agent
 from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
 from fastpath import fast_plan, split_app
+import asr_corpus
 import drafting
 import knowledge
 import learned
@@ -189,6 +190,7 @@ class Brain:
         self.voice_ready = threading.Event()
         self.owner_seen = 0.0
         self.enroll_target = 0
+        self.asr = asr_corpus.Recorder()  # "jadoo asr record": read the test sentences
         self.last_enroll = 0.0
         threading.Thread(target=self._load_voice, daemon=True).start()
         threading.Thread(target=self._routine_loop, daemon=True).start()
@@ -309,6 +311,19 @@ class Brain:
             return "in a call"
         self.owner_seen = time.time()
         return None
+
+    def asr_record(self, action: str) -> dict:
+        with self.lock:
+            if action in ("start", "redo_all"):
+                st = self.asr.start(redo_all=action == "redo_all")
+                if st["text"]:
+                    self.mode = "asr"
+                    log(f"asr recording started at {st['n']}/{st['total']}")
+                return dict(st, mode=self.mode)
+            if action == "stop" and self.mode == "asr":
+                self.mode = "command"
+                log("asr recording stopped")
+            return dict(self.asr.status() if self.asr.items else {}, mode=self.mode)
 
     def enroll(self, action: str, count: int = 10) -> dict:
         with self.lock:
@@ -434,6 +449,26 @@ class Brain:
                 else:
                     log(f"ignored own voice: {text!r}")
                     return {"ok": True, "mode": self.mode, "handled": False}
+            if self.mode == "asr":  # reading the test sentences: record, never act on them
+                if time.time() - self.asr.last > 180:
+                    self.mode = "command"
+                    log("asr recording ended (idle)")
+                elif source == "voice":
+                    said = re.sub(r"[^a-z ]", "", text.lower()).strip()
+                    if said in ("redo", "again", "redo that", "once more"):
+                        self.asr.back()
+                    elif said in ("skip", "skip it", "next"):
+                        self.asr.skip()
+                    elif said in ("stop recording", "stop", "pause recording"):
+                        self.mode = "command"
+                    elif audio and Path(audio).exists():
+                        self.asr.save(audio, text)
+                        log(f"asr: recorded {self.asr.i}/{len(self.asr.items)}")
+                    if self.asr.current() is None:
+                        self.mode = "command"
+                        log("asr recording finished")
+                        say("All sentences recorded. Thank you")
+                    return {"ok": True, "mode": self.mode, "handled": True, "kept": True}
             if source in ("voice", "text") and asks_restart(text):
                 ok, score = self.voice_ok(source, audio, text)
                 if ok:
@@ -880,6 +915,10 @@ def serve() -> None:
                     app = {"Superset": "Paradev"}.get(brain.typing_proc, brain.typing_proc or "the app")
                     st = {"state": "typing", "text": f"Draft in {app}: say send, or tell me what to change"
                           if brain.draft_only else f"Typing into {app}… say send when done"}
+                elif brain.mode == "asr":
+                    cur = brain.asr.current()
+                    st = {"state": "enrolling", "text": f"Read {brain.asr.i + 1}/{len(brain.asr.items)}: {cur['text']}"
+                          if cur else "Done"}
                 elif brain.mode == "enrolling":
                     st = {"state": "enrolling", "text": "Recording your voice"}
                 elif time.time() - st.get("at", 0) > 6 and st.get("state") in ("reply", "done", "rejected", "error"):
@@ -892,6 +931,9 @@ def serve() -> None:
         def do_POST(self):
             if not self._authorised():
                 return self._send(403, {"ok": False})
+            if self.path == "/asr":
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+                return self._send(200, brain.asr_record(str(body.get("action", "status"))))
             if self.path == "/enroll":
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
                 return self._send(200, brain.enroll(str(body.get("action", "status")), int(body.get("count", 10))))
