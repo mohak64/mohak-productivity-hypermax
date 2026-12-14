@@ -264,6 +264,14 @@ class Fixes1214(unittest.TestCase):
         self.assertEqual(fastpath.fast_plan("smaller centre", {}), [{"action": "window_size", "mode": "center"}])
 
 
+class Clipboard(unittest.TestCase):
+    def test_phrases(self):
+        self.assertEqual(fastpath.fast_plan("clipboard history", {}), [{"action": "clipboard_history"}])
+        self.assertEqual(fastpath.fast_plan("paste the second last copied item", {}), [{"action": "clipboard_paste", "n": 2}])
+        self.assertEqual(fastpath.fast_plan("search clipboard for invoice", {}),
+                         [{"action": "clipboard_history", "search": "invoice"}])
+
+
 class SlackCompose(unittest.TestCase):
     def test_phrases(self):
         self.assertEqual(fastpath.fast_plan("tag wealth and lending devs", {}),

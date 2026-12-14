@@ -226,6 +226,19 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
         if name:
             return [{"action": "beekeeper_connect", "name": name}]
 
+    # clipboard history (Raycast): "clipboard history", "paste the second last copied item", "search clipboard for X"
+    if re.fullmatch(r"(?:show |open )?(?:my )?(?:clipboard|clipboard history|copy history|copied items|my copies)", c):
+        return [{"action": "clipboard_history"}]
+    m = re.fullmatch(r"(?:search|find) (?:the |my )?(?:clipboard|copy history|clipboard history) for (.+)", c)
+    if m:
+        return [{"action": "clipboard_history", "search": m.group(1)}]
+    ORD = {"last": 1, "latest": 1, "previous": 2, "second": 2, "2nd": 2, "second last": 2, "third": 3, "3rd": 3,
+           "third last": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
+    m = re.fullmatch(r"paste (?:the |my )?(last|latest|previous|second last|third last|second|2nd|third|3rd|fourth|4th|fifth|5th)"
+                     r"(?: one)? (?:copied |copy |clipboard )?(?:item|thing|copy|text|one)?", c)
+    if m:
+        return [{"action": "clipboard_paste", "n": ORD[m.group(1)]}]
+
     # in a message box: real @-mentions and grammar fixes
     m = re.fullmatch(r"(?:and )?(?:cc (?:and )?)?(?:tag|mention)\s+(.+)", c)
     if m:

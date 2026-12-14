@@ -208,18 +208,38 @@ def press_keys(keys: str, app: str | None = None) -> str:
     return f"pressed {keys}"
 
 
+_TRANSIENT_JS = """
+function run(argv) {
+  ObjC.import('AppKit');
+  const pb = $.NSPasteboard.generalPasteboard;
+  pb.clearContents;
+  pb.setStringForType($(argv[0]), 'public.utf8-plain-text');
+  // Clipboard managers (Raycast, Maccy, Paste…) skip items marked transient/concealed, so what
+  // Jadoo pastes while typing never fills the owner's clipboard history.
+  pb.setStringForType($(''), 'org.nspasteboard.TransientType');
+  pb.setStringForType($(''), 'org.nspasteboard.ConcealedType');
+  return 'ok';
+}"""
+
+
+def _set_clipboard(text: str | bytes) -> None:
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    subprocess.run(["osascript", "-l", "JavaScript", "-e", _TRANSIENT_JS, text], capture_output=True, timeout=5, check=True)
+
+
 def type_text(text: str, press_enter: bool = False, app: str | None = None) -> str:
     """Types by pasting (reliable for any characters), then restores the clipboard."""
     if app:
         _activate(app)
     old = subprocess.run(["pbpaste"], capture_output=True).stdout
-    subprocess.run(["pbcopy"], input=text.encode(), check=True)
+    _set_clipboard(text)
     _osascript('tell application "System Events" to keystroke "v" using command down')
     time.sleep(0.15)
     if press_enter:
         _osascript('tell application "System Events" to key code 36')
     time.sleep(0.1)
-    subprocess.run(["pbcopy"], input=old)
+    _set_clipboard(old)
     return "typed text" + (" and pressed Enter" if press_enter else "")
 
 
@@ -358,7 +378,7 @@ def polish_text() -> str:
         press_keys("cmd+a"); time.sleep(0.1); press_keys("cmd+c"); time.sleep(0.25)
         draft = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout.strip()
     finally:
-        subprocess.run(["pbcopy"], input=old)
+        _set_clipboard(old)
     if not draft:
         press_keys("right")
         return "nothing to fix: the box is empty"
@@ -384,6 +404,29 @@ def polish_text() -> str:
         for word in line.split()[1:]:
             slack_mention(word) if word.startswith("@") else type_text(word + " ")
     return "rewrote the text"
+
+
+CLIPBOARD_HISTORY = "raycast://extensions/raycast/clipboard-history/clipboard-history"
+
+
+def clipboard_history(search: str = "") -> str:
+    """Raycast's clipboard history, optionally already filtered ("search clipboard for invoice")."""
+    from urllib.parse import quote
+    subprocess.run(["open", CLIPBOARD_HISTORY + (f"?fallbackText={quote(search)}" if search else "")], check=True, timeout=10)
+    return "opened clipboard history" + (f" searching {search!r}" if search else "")
+
+
+def clipboard_paste(n: int | str = 1, search: str = "") -> str:
+    """Paste the n-th most recent copied item (1 = latest) into the app in front, via Raycast's
+    clipboard history (its Enter pastes into the previous app; nothing is sent anywhere)."""
+    n = max(1, int(n))
+    clipboard_history(search)
+    time.sleep(0.9)
+    for _ in range(n - 1):
+        press_keys("down")
+        time.sleep(0.05)
+    press_keys("return")
+    return f"pasted clipboard item {n}" + (f" matching {search!r}" if search else "")
 
 
 def open_url(url: str, app: str | None = None) -> str:
@@ -789,7 +832,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "clipboard_history": clipboard_history, "clipboard_paste": clipboard_paste, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
     "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 
