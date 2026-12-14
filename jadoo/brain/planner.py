@@ -17,7 +17,7 @@ ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size"
                 "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task", "media",
                 "gold_cx", "cx_issue", "tasks_status", "cancel_task", "pagerduty", "listen_mode",
                 "slack_mention", "polish_text", "beekeeper_connect", "beekeeper_query",
-                "clipboard_history", "clipboard_paste"]
+                "clipboard_history", "clipboard_paste", "slack_do"]
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -75,6 +75,12 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - type_text {text, press_enter?, app?}: type text into the focused field.
 - start_typing {app?}: the owner wants to dictate into an app. Without a named app it is the app in
   front (Chrome, Paradev, Cursor…), except chat apps (Slack, WhatsApp, Mail…) where it is Paradev. Use for "start typing", "I want to give a prompt", "let me type".
+- slack_do {op}: Slack by its own keyboard shortcuts, instant and exact. op: activity, unreads, threads,
+  drafts (Drafts & sent), later, mark_all_read, mark_read, back, forward, edit_last (edit your last message in the open
+  conversation; then everything he says is typed into it), strikethrough/bold/italic/code/quote/
+  bullets/numbered (format the selected text). ALWAYS use these (and slack_message to open a person or
+  channel) instead of agent_task for Slack; agent_task only for what has no shortcut (clicking one
+  specific item in a list, reading content).
 - slack_mention {name}: in a Slack message box being dictated, insert a real @-mention of a person or group
   ("tag wealth and lending devs", "cc Hrutvik"): types @name and picks Slack's suggestion.
 - beekeeper_connect {name}: connect Beekeeper Studio to a saved connection ("connect to <name>",

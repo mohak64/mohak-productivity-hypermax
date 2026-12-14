@@ -246,6 +246,17 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     if m:
         return [{"action": "clipboard_paste", "n": ORD[m.group(1)]}]
 
+    # Slack by shortcut
+    SLACK_OPS = [(r"(?:show|open|go to|check)(?: me)?(?: the| my)? (?:slack )?activit(?:y|ies)(?: (?:tab|dab))?(?: (?:on|in) slack)?|activity (?:tab|dab)(?: on slack)?", "activity"),
+                 (r"(?:show|open|go to)(?: me)?(?: the| my)? (?:slack )?unreads?(?: (?:on|in) slack)?", "unreads"),
+                 (r"(?:show|open|go to)(?: me)?(?: the| my)? (?:slack )?threads(?: (?:on|in) slack)?", "threads"),
+                 (r"(?:show|open|go to)(?: me)?(?: the| my)? (?:slack )?drafts?(?: (?:and|&) sent)?(?: (?:on|in) slack)?", "drafts"),
+                 (r"mark (?:everything|all(?: messages)?|it all) (?:as )?(?:read|red)(?: (?:on|in) slack)?", "mark_all_read"),
+                 (r"edit (?:my |the |that )?(?:last )?message(?: (?:on|in) slack)?|edit that", "edit_last")]
+    for pat, op in SLACK_OPS:
+        if re.fullmatch(pat, c):
+            return [{"action": "slack_do", "op": op}]
+
     # in a message box: real @-mentions and grammar fixes
     m = re.fullmatch(r"(?:and )?(?:cc (?:and )?)?(?:tag|mention)\s+(.+)", c)
     if m:

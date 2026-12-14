@@ -40,6 +40,14 @@ def edit_plan(phrase: str) -> list | None:
         return ["cmd+shift+left", "delete", "delete"]  # the line, then the line break before it
     if re.fullmatch(rf"scratch that|{DEL} (?:that|the last (?:sentence|part|bit|phrase))|{DEL} what i (?:just )?said", p):
         return [("scratch",)]
+    m = re.fullmatch(r"(?:strike|strike through|strikethrough|cut|bold|italic|italicise|italicize)(?: out)? (?:the )?"
+                     r"(?:complete |whole |entire )?(first|last) line|mark (?:the )?(?:complete |whole )?(first|last) line (?:as )?"
+                     r"(?:strike|strikethrough|struck|cut|bold)", p)
+    if m:
+        which = m.group(1) or m.group(2)
+        fmt = "cmd+b" if "bold" in p else "cmd+i" if "italic" in p else "cmd+shift+x"
+        sel = ["cmd+up", "cmd+shift+right"] if which == "first" else ["cmd+down", "cmd+shift+left"]
+        return sel + [fmt, "cmd+down"]  # select that line, format it, back to the end
     if p in ("undo", "undo that", "undo it"):
         return ["cmd+z"]
     if p in ("redo", "redo that"):

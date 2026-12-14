@@ -30,6 +30,9 @@ class PermissionMissing(RuntimeError):
 def _osascript(script: str, lang: str = "AppleScript", *args: str) -> str:
     cmd = ["osascript"] + (["-l", "JavaScript"] if lang == "JavaScript" else []) + ["-e", script, *args]
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    if out.returncode != 0 and "(-1743)" in out.stderr:
+        time.sleep(0.6)  # Automation is sometimes refused right after a restart; it works a moment later
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
     if out.returncode != 0:
         err = out.stderr.strip()
         # -1719/-25211: no Accessibility; -1743: not allowed to send Apple events (Automation)
@@ -398,6 +401,31 @@ def slack_message(to: str, text: str = "") -> str:
     if text:
         type_text(text)
     return f"drafted Slack message to {c['name']} (say 'send')"
+
+
+SLACK_KEYS = {  # Slack's own shortcuts: instant and exact, instead of the screen agent hunting for buttons
+    # verified against Slack's Go/History menus on 14 Dec: Activity ⌘⇧M, All Unreads ⌘⇧A, Threads ⌘⇧T, Back ⌘[, Forward ⌘]
+    "activity": ["cmd+shift+m"], "unreads": ["cmd+shift+a"], "threads": ["cmd+shift+t"],
+    "mark_all_read": ["shift+escape"], "mark_read": ["escape"], "back": ["cmd+["], "forward": ["cmd+]"],
+    "edit_last": ["up"],  # in an empty message box: edit your last message in this conversation
+    "strikethrough": ["cmd+shift+x"], "bold": ["cmd+b"], "italic": ["cmd+i"], "code": ["cmd+shift+c"],
+    "quote": ["cmd+shift+9"], "bullets": ["cmd+shift+8"], "numbered": ["cmd+shift+7"],
+}
+
+
+def slack_do(op: str) -> str:
+    """One Slack action by shortcut (see SLACK_KEYS). Never sends anything."""
+    menus = {"drafts": ["Go", "Drafts & sent"], "later": ["Go", "Later"]}  # menu items, no shortcut
+    if op in menus:
+        menu_click("Slack", menus[op])
+        return f"Slack: {op}"
+    if op not in SLACK_KEYS:
+        raise RuntimeError(f"unknown Slack action {op!r}")
+    _activate("Slack")
+    for k in SLACK_KEYS[op]:
+        press_keys(k)
+        time.sleep(0.15)
+    return f"Slack: {op.replace('_', ' ')}"
 
 
 def slack_mention(name: str) -> str:
@@ -860,7 +888,7 @@ def restart_self() -> str:
     return "restarting"
 
 
-def listen_mode(on: bool | str = True) -> str:
+def listen_mode(on: bool | str = True, **_: object) -> str:
     return "always listening" if str(on).lower() in ("true", "1", "on") else "wake word only"  # the brain flips it
 
 
@@ -904,7 +932,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "clipboard_history": clipboard_history, "clipboard_paste": clipboard_paste, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "slack_do": slack_do, "clipboard_history": clipboard_history, "clipboard_paste": clipboard_paste, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
     "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 

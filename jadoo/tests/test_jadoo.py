@@ -310,6 +310,32 @@ class SecondPassChoice(unittest.TestCase):  # cases from the 14 Dec benchmark
         self.assertNotIn("Jadoo", asr_hybrid.choose("open the monitor settings", "Jadoo, open the monitor settings."))
 
 
+class SlackFixes1214(unittest.TestCase):
+    def test_shift_enter_needs_no_confirm(self):  # 10:23 "move to a new line" asked to confirm a send
+        self.assertIsNone(server.plan_risk({"action": "press_keys", "keys": "shift+return", "app": "Slack"}, "Slack"))
+        self.assertTrue(server.plan_risk({"action": "press_keys", "keys": "return", "app": "Slack"}, "Slack"))
+
+    def test_slack_shortcuts(self):
+        for said, op in [("show me the activity", "activity"), ("Activity DAB on Slack", "activity"),
+                         ("mark everything as read", "mark_all_read"), ("edit that message", "edit_last"),
+                         ("show unreads", "unreads")]:
+            self.assertEqual(fastpath.fast_plan(said, {}), [{"action": "slack_do", "op": op}], said)
+
+    def test_strike_first_line(self):
+        self.assertEqual(drafting.edit_plan("strike through the first line"),
+                         ["cmd+up", "cmd+shift+right", "cmd+shift+x", "cmd+down"])
+
+    def test_waiting_task_never_blocks_queue(self):  # task 82 blocked 83-86 for six hours
+        b = server.Brain.__new__(server.Brain)
+        b.agent = mock.Mock(running=False)
+        b.agent_task_id, b.mode, b.agent_queue = 82, "command", []
+        b.tasks = mock.Mock(get=lambda n: {"state": "needs_confirm"})
+        started = []
+        b._next_agent = lambda: started.append("next")
+        b._drop_waiting_agent("its confirmation expired")
+        self.assertEqual(started, ["next"])
+
+
 class Clipboard(unittest.TestCase):
     def test_phrases(self):
         self.assertEqual(fastpath.fast_plan("clipboard history", {}), [{"action": "clipboard_history"}])

@@ -45,7 +45,7 @@ TYPING_IDLE = 300       # a long prompt with pauses to think must never time out
 ENROLL_IDLE = 60      # enrollment mode ends by itself after this long without a sample
 ECHO_WINDOW = 10      # seconds after Jadoo speaks during which hearing the same words is its own echo
 SEND_WORDS = {"send", "send it", "send that", "enter", "press enter", "hit enter", "submit", "go", "send now",
-              "bhej do", "bhejo", "bhej de", "bhej", "send kar do", "send karo"}
+              "bhej do", "bhejo", "bhej de", "bhej", "send kar do", "send karo", "save", "save it", "save that"}
 STOP_WORDS = {"stop", "stop typing", "cancel", "done typing", "exit typing", "stop it"}
 CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do it", "go ahead", "yes go ahead",
                  "ok do it", "okay do it", "send it", "yes send it", "yes send", "approve", "proceed"}
@@ -126,7 +126,7 @@ def plan_risk(a: dict, front_app: str) -> str | None:
             return f"press Command Enter in {app}"
         if {"cmd", "command"} & keys and {"delete", "backspace"} & keys:
             return f"press Command Delete in {app}"
-        if ENTER_KEYS & keys and app in MESSAGING_APPS:
+        if ENTER_KEYS & keys and app in MESSAGING_APPS and "shift" not in keys:  # Shift+Enter = new line
             return f"press Enter in {app}, which sends"
     if a["action"] == "type_text" and a.get("press_enter") and app in MESSAGING_APPS:
         return f"type and send in {app}"
@@ -287,6 +287,11 @@ class Brain:
             shutil.copy(audio, rejected / f"{int(time.time())}-{score:.2f}.wav")
             for old in sorted(rejected.glob("*.wav"))[:-20]:
                 old.unlink()
+        elif (score is not None and score >= 0.2 and time.time() - self.owner_seen < OWNER_TRUST
+              and re.sub(r"[^a-z ]", "", strip_wake(text)[1].lower()).strip() in CONFIRM_WORDS | CANCEL_WORDS | SEND_WORDS):
+            # "confirm"/"send" are under a second: the owner scores 0.24–0.32 on them (14 Dec), other
+            # people stay far lower; trusted only right after the owner was clearly verified
+            return True, score
         elif score is None and time.time() - self.owner_seen < OWNER_TRUST:
             # Too short to judge right after the owner was clearly verified: a follow-up such as
             # "send", "laptop", "Slack". A phrase that CAN be judged and doesn't match is still refused.
@@ -357,8 +362,21 @@ class Brain:
             return {"ok": True, "mode": self.mode, "samples": self.voice.sample_count(),
                     "target": self.enroll_target, "enrolled": self.voice.enrolled(), "config": self.voice.cfg}
 
+    def _drop_waiting_agent(self, why: str) -> None:
+        """The screen agent's task is waiting for an OK that won't come: end it and start the next
+        queued task. (14 Dec: one unanswered confirm blocked every later task for six hours.)"""
+        tid = self.agent_task_id
+        if tid is None or self.agent.running:
+            return
+        if self.tasks.get(tid) and self.tasks.get(tid)["state"] in ("needs_confirm", "running", "queued"):
+            self.tasks.update(tid, "cancelled", why)
+        log(f"task {tid} dropped ({why}); next in queue")
+        self._next_agent()
+
     def start_agent(self, task: str, ctx: dict) -> int:
         """Run now if the screen agent is free, else queue (two agents clicking at once would fight)."""
+        if self.agent_task_id is not None and not self.agent.running and self.mode != "confirming":
+            self._drop_waiting_agent("its confirmation expired")  # watchdog: a stale wait never blocks the queue
         busy = self.agent.running or self.agent_task_id is not None
         tid = self.tasks.add("agent", task, state="queued" if busy else "running")
         if busy:
@@ -501,7 +519,9 @@ class Brain:
             if self.mode == "confirming":
                 if time.time() - self.confirm_since > CONFIRM_WAIT:
                     self.mode = "command"
+                    self.pending = None
                     log("confirmation timed out; cancelled")
+                    self._drop_waiting_agent("no confirmation in time")
                 else:
                     ok, score = self.voice_ok(source, audio, text)
                     if not ok:
@@ -524,9 +544,7 @@ class Brain:
                     if answer in CANCEL_WORDS:
                         self.pending = None
                         self.mode = "command"
-                        if self.agent_task_id is not None and not self.agent.running:
-                            self.tasks.update(self.agent_task_id, "cancelled", "you said no")
-                            self._next_agent()
+                        self._drop_waiting_agent("you said no")
                         say("Cancelled")
                         log("confirmation declined")
                         return {"ok": True, "mode": self.mode, "handled": True, "results": ["cancelled"]}
@@ -616,10 +634,14 @@ class Brain:
                     self.typed_tail = (self.typed_stack[-1], time.time()) if self.typed_stack else ("", 0.0)
                     log(f"typing: edit {drafting.normalise(rest if woke else text)!r} -> {done}")
                     return {"ok": True, "mode": self.mode, "handled": True, "results": done}
-                if not woke:
-                    if self.draft_only:
-                        log("draft waiting for send/clear/stop; not typing conversation")
+                if not woke and self.draft_only:
+                    # a ready draft: anything that isn't send/clear/an edit is a command for Jadoo, not
+                    # dropped (14 Dec: "and then show me the MSU count" vanished); draft mode comes back after
+                    if not self.ambient_active():
+                        log("draft waiting for send/clear/stop (say Jadoo for anything else)")
                         return {"ok": True, "mode": self.mode, "handled": False}
+                    log("draft open; treating the phrase as a command")
+                if not woke and not self.draft_only:
                     if self.typing_proc and front_process() != self.typing_proc:
                         self.mode = "command"  # the owner switched apps: never type into the wrong one
                         log(f"typing mode ended: {self.typing_proc} is no longer in front")
@@ -820,7 +842,7 @@ class Brain:
                 try:
                     results.append(run_action(a))
                     if a["action"] == "listen_mode":
-                        self.always = str(a.get("on", True)).lower() in ("true", "1", "on")
+                        self.always = str(a.get("on", a.get("text", True))).lower() in ("true", "1", "on")
                         enrolled = self.voice is not None and self.voice.enrolled()
                         say(("Okay, I'm listening. No need to say Jadoo" if enrolled else
                              "I need your voice first. Run jadoo enroll") if self.always else "Okay, only when you say Jadoo")
@@ -848,14 +870,25 @@ class Brain:
                         n = int(a.get("id") or 0)
                         task = self.tasks.get(n)
                         if task and task["state"] in ("queued", "running", "needs_confirm"):
-                            if n == self.agent_task_id:
-                                self.agent.stop()
                             self.agent_queue = [q for q in self.agent_queue if q[0] != n]
+                            if n == self.agent_task_id:
+                                if self.agent.running:
+                                    self.agent.stop()
+                                else:  # it was waiting for an OK: free the queue now
+                                    if self.mode == "confirming":
+                                        self.mode = "command"
+                                    self._drop_waiting_agent("cancelled by voice")
                             self.tasks.update(n, "cancelled", "cancelled by voice")
                             results[-1] = f"cancelled task {n}"
                         else:
                             say(f"No running task {n}")
                             results[-1] = f"no running task {n}"
+                        continue
+                    if a["action"] == "slack_do" and a.get("op") == "edit_last":
+                        # the edit box is open: what he says next is typed into it; "save"/"send" saves
+                        self.mode, self.draft_only, self.last_typing = "typing", False, time.time()
+                        self.typing_proc, self.typed_tail = process_name("Slack"), ("", 0.0)
+                        self.typed_stack.clear()
                         continue
                     if a["action"] in ("start_typing", "slack_message"):  # slack: the draft waits for "send"
                         if a["action"] == "start_typing":
