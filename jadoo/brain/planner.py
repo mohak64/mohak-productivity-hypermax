@@ -16,7 +16,7 @@ import time
 ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size", "menu_click",
                 "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task", "media",
                 "gold_cx", "cx_issue", "tasks_status", "cancel_task", "pagerduty", "listen_mode",
-                "slack_mention", "polish_text", "beekeeper_connect"]
+                "slack_mention", "polish_text", "beekeeper_connect", "beekeeper_query"]
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -79,6 +79,8 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - beekeeper_connect {name}: connect Beekeeper Studio to a saved connection ("connect to <name>",
   "connect Beekeeper <name>"; names are often misheard). Pass the name as he said it; Jadoo matches it
   against Beekeeper's saved connection list.
+- beekeeper_query {query, connection?, scroll_right?}: run one of Beekeeper's saved queries by name and
+  show the results (read-only SELECTs only; Jadoo checks).
 - polish_text {}: fix the grammar / reframe / make the English better of the text in the focused box
   (Slack draft, prompt). Never use agent_task to rewrite a draft.
 - slack_message {to, text}: "open leave tracker on Slack and type a message" = slack_message with

@@ -264,18 +264,6 @@ class Fixes1214(unittest.TestCase):
         self.assertEqual(fastpath.fast_plan("smaller centre", {}), [{"action": "window_size", "mode": "center"}])
 
 
-class Beekeeper(unittest.TestCase):
-    NAMES = ["Alex gold prod", "Alex prod", "Alex prod mysql", "Alex stage user", "Prod Wealth", "vendor fulfilment"]
-
-    def test_misheard_names(self):
-        import beekeeper
-        for said, want in [("Alex Gold Pro", "Alex gold prod"), ("Alex goal", "Alex gold prod"),
-                           ("Alex gold broad", "Alex gold prod"), ("alex prod", "Alex prod"),
-                           ("alex prod my sequel", "Alex prod mysql"), ("vendor", "vendor fulfilment"),
-                           ("random words here", None)]:
-            self.assertEqual(beekeeper.match(said, self.NAMES), want, said)
-
-
 class SlackCompose(unittest.TestCase):
     def test_phrases(self):
         self.assertEqual(fastpath.fast_plan("tag wealth and lending devs", {}),

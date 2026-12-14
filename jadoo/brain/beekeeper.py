@@ -35,6 +35,29 @@ def saved_names() -> list[str]:
         return []
 
 
+WRITES = re.compile(r"\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|merge|copy|call|"
+                    r"do|vacuum|refresh|lock|set|reindex|cluster|comment)\b", re.I)
+
+
+def saved_query(title: str) -> str | None:
+    try:
+        with sqlite3.connect(f"file:{APP_DB}?mode=ro", uri=True, timeout=1) as db:
+            row = db.execute("select text from favorite_query where lower(title) = lower(?)", (title,)).fetchone()
+            return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
+
+def read_only(sql: str) -> bool:
+    """One SELECT/WITH statement and no data-changing keyword anywhere (comments and strings
+    stripped first). Voice must never run a write, even if a saved query is edited later."""
+    body = re.sub(r"--[^\n]*|/\*.*?\*/", " ", sql, flags=re.S)
+    body = re.sub(r"'(?:[^']|'')*'", "''", body)
+    stmts = [s for s in body.split(";") if s.strip()]
+    return (len(stmts) == 1 and re.match(r"\s*(select|with)\b", stmts[0], re.I) is not None
+            and not WRITES.search(stmts[0]))
+
+
 def _norm(s: str) -> str:
     s = re.sub(r"[^a-z0-9 ]", " ", s.lower())
     for k, v in _sounds_like().items():

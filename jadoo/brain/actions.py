@@ -558,6 +558,123 @@ def beekeeper_connect(name: str) -> str:
     return f"connecting Beekeeper to {target}"
 
 
+def _beekeeper_window() -> tuple[int, int]:
+    pid = int(subprocess.run(["pgrep", "-xn", "Beekeeper Studio"], capture_output=True, text=True).stdout.split()[0])
+    wins = _cua("list_windows", {"pid": pid})["windows"]
+    return pid, max(wins, key=lambda w: w["bounds"]["width"] * w["bounds"]["height"])["window_id"]
+
+
+def _bk_find(pid: int, wid: int, query: str, pattern: str, tries: int = 6, wait: float = 0.5) -> dict:
+    """First row of Beekeeper's accessibility tree (markdown form, which keeps tooltips) matching
+    the regex `pattern`; returns {"element_token", "line"}."""
+    for _ in range(tries):
+        st = _cua("get_window_state", {"pid": pid, "window_id": wid, "session": "jadoo-beekeeper", "query": query,
+                                       "include_screenshot": False}, timeout=10)
+        for line in st.get("tree_markdown", "").splitlines():
+            m = re.search(r"\[(\d+)\]", line)
+            if m and re.search(pattern, line, re.I):
+                return {"element_token": f"{st['snapshot_id']}:{m.group(1)}", "line": line.strip()}
+        time.sleep(wait)
+    raise RuntimeError(f"Beekeeper: couldn't find {query!r}")
+
+
+def _bk_click(pid: int, wid: int, el: dict) -> None:
+    # Foreground: Electron ignores some background presses (a saved query opened its tab but the
+    # tab never became active, so Run ran the wrong tab).
+    _cua("click", {"pid": pid, "window_id": wid, "session": "jadoo-beekeeper", "element_token": el["element_token"],
+                   "delivery_mode": "foreground"})
+
+
+def _bk_state(pid: int, wid: int, query: str) -> dict:
+    """Elements (with screen frames) + a fresh capture, so a frame can become a pixel click."""
+    return _cua("get_window_state", {"pid": pid, "window_id": wid, "session": "jadoo-beekeeper", "query": query,
+                                     "tree_format": "elements", "max_image_dimension": 1400}, timeout=12)
+
+
+def _bk_pixel_click(pid: int, wid: int, st: dict, frame: dict, count: int = 1) -> None:
+    """Click the centre of an element's screen frame, in the capture's pixels."""
+    wb, scale = st["window_bounds"], st["screenshot_width"] / st["window_bounds"]["width"]
+    x = (frame["x"] + frame["w"] / 2 - wb["x"]) * scale
+    y = (frame["y"] + frame["h"] / 2 - wb["y"]) * scale
+    _cua("click", {"pid": pid, "window_id": wid, "session": "jadoo-beekeeper", "x": round(x), "y": round(y),
+                   "count": count, "capture_id": st["capture_id"], "delivery_mode": "foreground"})
+
+
+def _bk_visible(st: dict, e: dict) -> bool:
+    f, wb = e.get("frame") or {}, st["window_bounds"]
+    return f.get("w", 0) > 4 and f.get("h", 0) > 4 and wb["x"] <= f["x"] < wb["x"] + wb["width"] and wb["y"] <= f["y"] < wb["y"] + wb["height"]
+
+
+def beekeeper_query(query: str, connection: str | None = None, scroll_right: bool = False) -> str:
+    """Run one of Beekeeper's SAVED queries by voice: connect, double-click it in Saved Queries
+    (a single click only selects it), press the visible Run, wait for the results, optionally
+    scroll them to the far right. Refuses anything that isn't one read-only SELECT (checked from
+    Beekeeper's own copy of the query every time)."""
+    import beekeeper
+    sql = beekeeper.saved_query(query)
+    if sql is None:
+        raise RuntimeError(f"no saved Beekeeper query called {query!r}")
+    if not beekeeper.read_only(sql):
+        raise RuntimeError(f"{query} is not a single read-only SELECT; I won't run it by voice")
+    if connection:
+        beekeeper_connect(connection)
+    _activate("Beekeeper Studio", need_window=True)
+    pid, wid = _beekeeper_window()
+    st = _bk_state(pid, wid, "SAVED QUERIES")
+    if not any((e.get("label") or "") == "SAVED QUERIES" and _bk_visible(st, e) for e in st.get("elements", [])):
+        # the icon toggles: clicking it while the panel is open would collapse the sidebar
+        _bk_click(pid, wid, _bk_find(pid, wid, "Saved Queries", r'AXLink .*help="Saved Queries"'))
+        time.sleep(0.6)
+    item_re = re.compile(rf"(?:code )?{re.escape(query)} .* ago", re.I)  # "code msu 2 weeks ago": the list row
+    for _ in range(6):
+        st = _bk_state(pid, wid, query)
+        rows = [e for e in st.get("elements", []) if e.get("role") == "AXLink" and item_re.fullmatch(e.get("label") or "")
+                and _bk_visible(st, e)]
+        if rows:
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError(f"{query} isn't in Beekeeper's Saved Queries list")
+    _bk_pixel_click(pid, wid, st, rows[0]["frame"], count=2)  # opens it in a tab and shows that tab
+    time.sleep(1.0)
+    st = _bk_state(pid, wid, "Run")
+    runs = [e for e in st.get("elements", []) if e.get("role") == "AXButton" and (e.get("label") or "").strip() == "Run"
+            and _bk_visible(st, e)]
+    if not runs:
+        raise RuntimeError(f"opened {query} but found no Run button")
+    timing = re.compile(r"\d+(?:\.\d+)?m?s")  # status bar run time, e.g. "1904ms"
+
+    def run_time(st: dict) -> str | None:
+        vals = [str(e.get("value") or e.get("label") or "") for e in st.get("elements", []) if _bk_visible(st, e)]
+        return next((v for v in vals if timing.fullmatch(v)), None)
+
+    before = run_time(_bk_state(pid, wid, "ms"))
+    _bk_pixel_click(pid, wid, st, runs[0]["frame"])
+    area = None
+    for _ in range(60):  # up to ~30 s: the run time in the status bar changes when results arrive
+        time.sleep(0.5)
+        now = run_time(_bk_state(pid, wid, "ms"))
+        if now and now != before:
+            area = now
+            break
+    if scroll_right and area:
+        # Wheel events and End don't reach Beekeeper's grid; drag its horizontal scrollbar (just
+        # below the last visible row, starting at the grid's left edge) to the window's right edge.
+        time.sleep(0.4)
+        st = _bk_state(pid, wid, "AXCell|ms")
+        cells = [e for e in st.get("elements", []) if e.get("role") == "AXCell" and _bk_visible(st, e)]
+        status = [e for e in st.get("elements", []) if _bk_visible(st, e) and timing.fullmatch(str(e.get("value") or e.get("label") or ""))]
+        if cells and status:
+            wb, scale = st["window_bounds"], st["screenshot_width"] / st["window_bounds"]["width"]
+            left = min(c["frame"]["x"] for c in cells) - wb["x"]
+            sf = status[0]["frame"]
+            y = round((sf["y"] + sf["h"] / 2 - wb["y"] - 25) * scale)  # the scrollbar sits ~25 pt above the status bar
+            _cua("drag", {"pid": pid, "window_id": wid, "session": "jadoo-beekeeper", "from_x": round((left + 40) * scale),
+                          "from_y": y, "to_x": round((wb["width"] - 4) * scale), "to_y": y, "duration_ms": 400,
+                          "delivery_mode": "foreground"})
+    return f"ran {query}" + ("" if area else " (results still loading)") + (", scrolled right" if scroll_right else "")
+
+
 def cursor_claude(prompt: str, folder: str = str(CX_REPO)) -> str:
     """New terminal in Cursor, cd to the folder, start an interactive `claude` with the prompt."""
     proc = _activate("Cursor", need_window=True)
@@ -672,7 +789,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "beekeeper_connect": beekeeper_connect, "polish_text": polish_text, "listen_mode": listen_mode,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
     "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 
