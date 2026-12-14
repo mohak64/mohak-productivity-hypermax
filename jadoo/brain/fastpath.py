@@ -180,6 +180,13 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     c = re.sub(r"[,\s]+please$", "", re.sub(r"^please[,\s]+", "", c))
     running = context.get("running_apps", [])
 
+    # Gold CX triage and issue navigation ("gold cx", "issue 666", "ticket 12666")
+    if re.fullmatch(r"(?:open |start |check |run |do )?gold[ -]?(?:c\.? ?x\.?|see ?ex|cee ?ex|c x|seeks)(?: issues?)?", c):
+        return [{"action": "gold_cx"}]
+    m = re.fullmatch(r"(?:open |go to |show |take me to )?(?:the )?(?:issue|ticket)(?: number)? ?-?((?:\d ?){2,6})", c)
+    if m:
+        return [{"action": "cx_issue", "issue": m.group(1).replace(" ", "")}]
+
     planned = media_plan(c)
     if planned:
         return planned

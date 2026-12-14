@@ -110,6 +110,26 @@ class FastPath(unittest.TestCase):
         self.assertIsNone(plan("spotify on the left, ramesh on the right"))
 
 
+class GoldCX(unittest.TestCase):
+    def test_phrases(self):
+        for said in ("gold cx", "Gold C.X.", "gold see ex", "check gold cx issues"):
+            self.assertEqual(brief(plan(said)), [("gold_cx", None, None)], said)
+        for said, n in (("issue 666", "666"), ("issue 12666", "12666"), ("open issue 1 2 6 6 6", "12666"),
+                        ("ticket number 659", "659")):
+            self.assertEqual(plan(said), [{"action": "cx_issue", "issue": n}], said)
+
+    def test_find_issue(self):
+        import actions
+        state = TMP / "gold-cx.json"
+        state.write_text(json.dumps({"channel": "C1", "issues": [
+            {"jira": "AS-12666", "ts": "1.1"}, {"jira": "AS-12659", "ts": "1.2"}, {"jira": "AS-12566", "ts": "1.3"}]}))
+        with mock.patch.object(actions, "CX_STATE", state):
+            self.assertEqual(actions.find_cx_issue("12666")["jira"], "AS-12666")
+            self.assertEqual(actions.find_cx_issue("659")["jira"], "AS-12659")
+            self.assertIsNone(actions.find_cx_issue("66"))   # ambiguous: AS-12666 and AS-12566
+            self.assertIsNone(actions.find_cx_issue("6"))    # too short
+
+
 class Guard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

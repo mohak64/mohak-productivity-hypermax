@@ -312,6 +312,89 @@ def media(command: str, app: str | None = None) -> str:
     raise RuntimeError("no music app running")
 
 
+# ---------------------------------------------------------------- Gold CX workflow
+
+CX_STATE = Path.home() / ".jadoo" / "gold-cx.json"
+CX_REPO = Path.home() / "aspora-workspace" / "wealth"
+# Tools the per-issue Claude sessions may use without asking: reading Slack/files and saving a Slack
+# DRAFT. Anything else (DB queries, logs) Claude Code asks for in the terminal as usual.
+CX_TOOLS = ("mcp__claude_ai_Slack__slack_read_channel,mcp__claude_ai_Slack__slack_read_thread,"
+            "mcp__claude_ai_Slack__slack_send_message_draft,Read,Grep,Glob")
+_NEW_TERMINAL_JS = (
+    'function run(argv) { Application("System Events").processes.byName(argv[0]).menuBars[0]'
+    '.menuBarItems.byName("Terminal").menus[0].menuItems.byName("New Terminal").click(); }')
+
+
+def _cua(tool: str, args: dict, timeout: float = 6) -> dict:
+    cua = shutil.which("cua-driver") or str(Path.home() / ".local/bin/cua-driver")
+    out = subprocess.run([cua, "call", tool, json.dumps(args)], capture_output=True, text=True, timeout=timeout)
+    return json.loads(out.stdout or "{}")
+
+
+def _main_window(pid: int) -> int:
+    wins = _cua("list_windows", {"pid": pid})["windows"]
+    return max(wins, key=lambda w: w["bounds"]["width"] * w["bounds"]["height"])["window_id"]
+
+
+def cursor_claude(prompt: str, folder: str = str(CX_REPO)) -> str:
+    """New terminal in Cursor, cd to the folder, start an interactive `claude` with the prompt."""
+    proc = _activate("Cursor", need_window=True)
+    _osascript(_NEW_TERMINAL_JS, "JavaScript", proc)
+    time.sleep(1.5)  # the new terminal takes focus
+    type_text(f'cd {json.dumps(folder)} && claude --allowedTools "{CX_TOOLS}" -- {json.dumps(prompt)}', press_enter=True)
+    return f"Cursor terminal: claude {prompt!r}"
+
+
+def cx_issues() -> list[dict]:
+    try:
+        return json.loads(CX_STATE.read_text()).get("issues", [])
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def find_cx_issue(spoken: str) -> dict | None:
+    """'666' or '12666' -> the one issue whose Jira number ends with those digits."""
+    digits = re.sub(r"\D", "", spoken)
+    if len(digits) < 2:
+        return None
+    hits = [i for i in cx_issues() if re.sub(r"\D", "", i["jira"]).endswith(digits)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def cx_issue(issue: str) -> str:
+    """Open the issue's #gold-cx thread, click into its reply box and, if empty, type the saved draft."""
+    import contacts
+    i = find_cx_issue(issue)
+    if not i:
+        raise RuntimeError(f"no unique Gold CX issue matching {issue!r} (say 'Jadoo, Gold CX' first)")
+    team = contacts.load().get("slack_team", "")
+    channel = json.loads(CX_STATE.read_text()).get("channel", "C0B60774AQY")
+    subprocess.run(["open", f"slack://channel?team={team}&id={channel}&message={i['ts']}&thread_ts={i['ts']}"],
+                   check=True, timeout=20)
+    _activate("Slack")
+    time.sleep(1.5)
+    pid = int(_osascript('tell application "System Events" to get unix id of process "Slack"'))
+    wid = _main_window(pid)
+    state = _cua("get_window_state", {"pid": pid, "window_id": wid, "session": "jadoo-cx",
+                                      "query": "Reply to thread", "include_screenshot": False})
+    row = next((l for l in state.get("tree_markdown", "").splitlines()
+                if "AXTextArea" in l and "Reply to thread" in l), "")
+    m = re.search(r"\[(\d+)\]", row)
+    if not m:
+        raise RuntimeError("thread reply box not found")
+    _cua("click", {"pid": pid, "window_id": wid, "element_token": f"{state['snapshot_id']}:{m.group(1)}",
+                   "session": "jadoo-cx"})
+    existing = re.search(r'= "(.*)"', row)
+    if i.get("draft") and not (existing and existing.group(1).strip()):
+        type_text(i["draft"])
+        return f"{i['jira']}: opened thread, typed the saved draft (say 'send' or what to change)"
+    return f"{i['jira']}: opened thread" + (" (Slack draft already there)" if existing else "")
+
+
+def gold_cx() -> str:
+    return "gold cx started"  # the brain runs it in the background
+
+
 def agent_task(task: str = "") -> str:
     return "agent started"  # the brain starts the agent itself (it runs in the background)
 
@@ -321,7 +404,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx,
 }
 
 

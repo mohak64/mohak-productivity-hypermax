@@ -21,6 +21,8 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 | "Jadoo, stop" | stops the agent / typing if one is running; otherwise pauses the music | — |
 | "Jadoo, when I say focus mode, close Slack and open Paradev on the monitor" | saves a **named shortcut**; "Jadoo, focus mode" runs all of it with no AI. "forget focus mode", "what shortcuts do you know" | learned |
 | "Jadoo, every weekday at 9, open Slack and Paradev on the monitor" | a **routine**: runs by itself at that time, as if you said it (missed by ≤10 min while asleep: still runs). "what routines do I have", "delete the 9 o'clock routine" | routine |
+| "Jadoo, **Gold CX**" | lists #gold-cx issues the owner hasn't replied to (headless Claude + the private `gold-cx` skill, ~45 s), opens a Cursor terminal + `claude "gold cx AS-…"` per issue that needs him; each session diagnoses with the wealth runbooks and saves a Slack **draft** | CX |
+| "Jadoo, issue 666" / "issue 12666" | opens that issue's thread, clicks into the reply box, types the saved draft if Slack's is missing; then "remove …" / "add …" edits it (screen agent, sending blocked) and "send" sends | CX |
 | any command Claude worked out before (same or nearly the same words) | **replayed with no AI** (~0.5 s instead of ~3 s) | learned |
 | when asked "… Confirm?": "confirm" / "no" | run / cancel the irreversible step | — |
 
@@ -77,7 +79,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 12. **Dictation that mentions "Jadoo"** used to be dropped (treated as a command that meant nothing); now it's typed.
 13. **Music drowned out commands**: with a song playing, "stop the music" was transcribed mixed with lyrics. Like Siri, Jadoo now ducks the volume to ~1/5 the moment it hears "Jadoo" and restores it when the phrase ends (before the command runs, so "louder" still works); media commands are tier 0 (~0.8 s). Spotify Free ignores play/skip while an ad plays.
 14. **Learned shortcuts** (idea from [Atticus](https://github.com/SaarthurR/atticus-mac), MIT): a successful tier-1 plan is stored and replayed with no AI next time (3.2 s → 0.5 s). Never learned: commands with context words ("this", "it", "same", "again", "back"…, whose meaning depends on the screen or the last step) and plans with one-off content (messages, typed text, agent tasks). Two bugs found while testing: Jadoo's spoken "Saved. Say gold research" made the echo filter swallow the owner's next "gold research" (now it says only "Saved", and an echo must repeat nearly all of what Jadoo said); and a forgotten shortcut got re-learned when Claude re-planned it from the 10-minute memory (now forgotten names are blocked from auto-learning, and the memory records the forget).
-15. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
+15. **Gold CX** is owner-specific: the `gold-cx` skill lives in `~/.claude/skills/gold-cx/` (it holds company channel/user IDs, so it is not in this public repo). Two traps: `claude --allowedTools "a,b" "prompt"` reads the prompt as another tool (needs `--` before it), and Slack allows one attached draft per channel, so the skill also stores each draft in `~/.jadoo/gold-cx.json` for Jadoo to type in. Cursor "wouldn't open" earlier only because the brain had inherited `ELECTRON_RUN_AS_NODE=1` from a Paradev terminal; the brain now strips it.
+16. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
 
 ## Permissions
 

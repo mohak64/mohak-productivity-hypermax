@@ -14,7 +14,8 @@ import subprocess
 import time
 
 ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size", "menu_click",
-                "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task", "media"]
+                "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task", "media",
+                "gold_cx", "cx_issue"]
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -36,6 +37,7 @@ ACTION_SCHEMA = {
                     "url": {"type": "string"},
                     "to": {"type": "string"},
                     "task": {"type": "string"},
+                    "issue": {"type": "string"},
                     "command": {"type": "string", "enum": ["play", "pause", "toggle", "next", "previous",
                                                            "volume_up", "volume_down", "mute", "unmute"]},
                 },
@@ -83,6 +85,13 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - media {command, app?}: music/volume control: play, pause, next, previous, volume_up, volume_down,
   mute, unmute; app = "Spotify" or "Music" if named. Use for "stop the music", "skip this song",
   "louder" etc. (to play a specific song, use agent_task instead).
+- gold_cx {}: the owner's Gold CX triage ("gold cx", "check gold CX", "CX issues"): finds #gold-cx
+  issues he hasn't replied to and opens a Claude session in Cursor for each one that needs him.
+- cx_issue {issue}: open a Gold CX issue's Slack thread with its draft reply ("issue 666", "ticket
+  12666"); issue = the digits.
+- Editing a CX draft: when a #gold-cx thread is on screen and the owner says remove/add/change/shorten/
+  rephrase something, use agent_task with task: "In Slack, edit the draft reply in the open #gold-cx
+  thread's reply box: <his instruction>. Keep the Status/Cause/Next format. Do not send."
 - open_url {url}: open a website; use a Google search URL for "search for X".
 - say {text}: speak a very short question or refusal (max ~8 words). Do NOT use it to confirm
   successful actions; the action itself is the confirmation.

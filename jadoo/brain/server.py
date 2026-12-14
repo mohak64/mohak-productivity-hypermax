@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import difflib
+import shutil
 import subprocess
 
 from actions import LAST_SAID, front_process, mac_context, press_keys, process_name, run_action, say, screen_snapshot, type_text
@@ -153,6 +154,30 @@ class Brain:
         self.last_enroll = 0.0
         threading.Thread(target=self._load_voice, daemon=True).start()
         threading.Thread(target=self._routine_loop, daemon=True).start()
+
+    def _gold_cx(self) -> None:
+        """Background: list unreplied #gold-cx issues (headless Claude + the gold-cx skill, ~45 s),
+        then open one interactive Claude session in Cursor per issue that needs the owner."""
+        from actions import CX_REPO, CX_TOOLS, cursor_claude, cx_issues
+        try:
+            env = {k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"}
+            subprocess.run([shutil.which("claude") or "claude", "-p", "--output-format", "json",
+                            "--allowedTools", CX_TOOLS + ",Write,Bash(mkdir:*)", "--", "gold cx"],
+                           cwd=CX_REPO, capture_output=True, text=True, timeout=300, env=env)
+            issues = cx_issues()
+            todo = [i for i in issues if i.get("needs_reply", True) and i.get("status") != "drafted"]
+            for i in todo:
+                cursor_claude(f"gold cx {i['jira']}")
+                time.sleep(1)
+            waiting = len(issues) - len(todo)
+            msg = (f"{len(todo)} need you, sessions opened in Cursor" if todo else "Nothing needs you") + \
+                  (f". {waiting} more are waiting on others" if waiting else "")
+            self.recent.add("gold cx", msg + ": " + ", ".join(i["jira"] for i in todo))
+            log(f"gold cx: {msg}: {[i['jira'] for i in todo]}")
+            say(msg)
+        except Exception as e:
+            log(f"gold cx failed: {e}")
+            say("Gold CX failed")
 
     def _routine_loop(self) -> None:
         """Runs due routines as if the owner had said them; waits (up to 2 min) if Jadoo is busy."""
@@ -436,6 +461,14 @@ class Brain:
                     break
                 try:
                     results.append(run_action(a))
+                    if a["action"] == "gold_cx":
+                        threading.Thread(target=self._gold_cx, daemon=True).start()
+                        say("Checking Gold CX")
+                        continue
+                    if a["action"] == "cx_issue":  # the draft waits for "send" / edits by voice
+                        self.mode, self.draft_only, self.last_typing = "typing", True, time.time()
+                        self.typing_proc = process_name("Slack")
+                        continue
                     if a["action"] == "agent_task":
                         self.mode = "agent"
                         self.agent.start(a.get("task") or rest, {"screen": ctx.get("screen") or screen_snapshot(),
@@ -468,6 +501,10 @@ class Brain:
 
 
 def serve() -> None:
+    # Inherited from an Electron parent (e.g. a terminal inside Paradev/VS Code), this variable
+    # makes every Electron app Jadoo opens (Cursor, Slack, VS Code…) start as plain Node and never
+    # show a window. Never pass it on.
+    os.environ.pop("ELECTRON_RUN_AS_NODE", None)
     tok = token()
     brain = Brain()
 
