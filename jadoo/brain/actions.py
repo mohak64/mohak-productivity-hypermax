@@ -407,6 +407,7 @@ def media(command: str, app: str | None = None) -> str:
 # ---------------------------------------------------------------- Gold CX workflow
 
 CX_STATE = Path.home() / ".jadoo" / "gold-cx.json"
+PD_STATE = Path.home() / ".jadoo" / "pagerduty.json"  # same shape, written by the private pagerduty skill
 CX_REPO = Path.home() / "aspora-workspace" / "wealth"
 # Tools the per-issue Claude sessions may use without asking: reading Slack/files and saving a Slack
 # DRAFT. Anything else (DB queries, logs) Claude Code asks for in the terminal as usual.
@@ -437,17 +438,22 @@ def cursor_claude(prompt: str, folder: str = str(CX_REPO)) -> str:
     return f"Cursor terminal: claude {prompt!r}"
 
 
-def cx_issues() -> list[dict]:
-    try:
-        return json.loads(CX_STATE.read_text()).get("issues", [])
-    except (OSError, json.JSONDecodeError):
-        return []
+def cx_issues(state: Path | None = None) -> list[dict]:
+    """Issues from the Gold CX and PagerDuty state files (or one of them), each with its channel."""
+    out = []
+    for f in ([state] if state else (CX_STATE, PD_STATE)):
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        out += [dict(i, channel=d.get("channel", ""), _mtime=f.stat().st_mtime) for i in d.get("issues", [])]
+    return out
 
 
 def latest_cx_draft() -> dict | None:
     """The most recently drafted Gold CX issue (for "open the draft")."""
     drafted = [i for i in cx_issues() if i.get("status") == "drafted" or i.get("draft")]
-    return drafted[0] if drafted else None
+    return max(drafted, key=lambda i: i["_mtime"]) if drafted else None  # newest file = latest draft
 
 
 def find_cx_issue(spoken: str) -> dict | None:
@@ -466,7 +472,7 @@ def cx_issue(issue: str) -> str:
     if not i:
         raise RuntimeError(f"no unique Gold CX issue matching {issue!r} (say 'Jadoo, Gold CX' first)")
     team = contacts.load().get("slack_team", "")
-    channel = json.loads(CX_STATE.read_text())["channel"]  # written by the private gold-cx skill
+    channel = i["channel"]  # written by the private gold-cx / pagerduty skill
     subprocess.run(["open", f"slack://channel?team={team}&id={channel}&message={i['ts']}&thread_ts={i['ts']}"],
                    check=True, timeout=20)
     _activate("Slack")
@@ -493,6 +499,33 @@ def gold_cx() -> str:
     return "gold cx started"  # the brain runs it in the background
 
 
+def listen_mode(on: bool | str = True) -> str:
+    return "always listening" if str(on).lower() in ("true", "1", "on") else "wake word only"  # the brain flips it
+
+
+def in_call() -> bool:
+    """A meeting is on (Zoom's in-call helper, FaceTime, or a Meet/Teams/huddle window in front):
+    the owner is talking to people, never to Jadoo, so ambient listening pauses."""
+    if subprocess.run(["pgrep", "-xq", "CptHost"]).returncode == 0:  # Zoom runs it only during a call
+        return True
+    try:
+        title = _osascript('''tell application "System Events"
+            set p to first process whose frontmost is true
+            set t to ""
+            try
+                set t to name of front window of p
+            end try
+            return (name of p) & "|" & t
+        end tell''')
+    except Exception:
+        return False
+    return bool(re.search(r"^FaceTime\||\bMeet - |\bHuddle\b|Zoom Meeting|\| Microsoft Teams.*(Meeting|Call)", title))
+
+
+def pagerduty() -> str:
+    return "pagerduty started"  # the brain runs it in the background
+
+
 def tasks_status() -> str:
     return "tasks"  # answered by the brain (it owns the task list)
 
@@ -510,7 +543,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "listen_mode": listen_mode,
     "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 

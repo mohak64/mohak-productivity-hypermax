@@ -166,7 +166,8 @@ class GoldCX(unittest.TestCase):
         state = TMP / "gold-cx.json"
         state.write_text(json.dumps({"channel": "C1", "issues": [
             {"jira": "AS-12666", "ts": "1.1"}, {"jira": "AS-12659", "ts": "1.2"}, {"jira": "AS-12566", "ts": "1.3"}]}))
-        with mock.patch.object(actions, "CX_STATE", state):
+        with mock.patch.object(actions, "CX_STATE", state), \
+                mock.patch.object(actions, "PD_STATE", Path(TMP) / "no-pagerduty.json"):
             self.assertEqual(actions.find_cx_issue("12666")["jira"], "AS-12666")
             self.assertEqual(actions.find_cx_issue("659")["jira"], "AS-12659")
             self.assertIsNone(actions.find_cx_issue("66"))   # ambiguous: AS-12666 and AS-12566
@@ -249,6 +250,42 @@ class VoiceTrust(unittest.TestCase):
         self.assertFalse(b.voice_ok("voice", str(wav), "send")[0])  # owner not seen recently
         b = self.brain((False, 0.12), time.time() - 10)
         self.assertFalse(b.voice_ok("voice", str(wav), "send")[0])  # judged and not the owner
+
+
+class Ambient(unittest.TestCase):
+    """No "Jadoo": only the owner's clearly verified voice, never without a voiceprint or in a call."""
+    def brain(self, verify_result, enrolled=True, always=True):
+        b = server.Brain.__new__(server.Brain)
+        b.always = always
+        b.voice = mock.Mock(enrolled=lambda: enrolled, verify=lambda path: verify_result)
+        return b
+
+    def test_block(self):
+        wav = TMP / "amb.wav"; wav.write_bytes(b"x")
+        with mock.patch.object(server, "in_call", lambda: False):
+            self.assertIsNone(self.brain((True, 0.7))._ambient_block("open slack", str(wav)))
+            self.assertEqual(self.brain((False, 0.2))._ambient_block("open slack", str(wav)), "not the owner")
+            self.assertEqual(self.brain((False, None))._ambient_block("send", str(wav)), "too short to verify")
+            self.assertEqual(self.brain((True, 0.7), enrolled=False)._ambient_block("open slack", str(wav)), "no voiceprint")
+            self.assertEqual(self.brain((True, 0.7), always=False)._ambient_block("open slack", str(wav)), "ambient off")
+        with mock.patch.object(server, "in_call", lambda: True):
+            self.assertEqual(self.brain((True, 0.7))._ambient_block("open slack", str(wav)), "in a call")
+
+    def test_phrases(self):
+        self.assertEqual(fastpath.fast_plan("always listen", {}), [{"action": "listen_mode", "on": True}])
+        self.assertEqual(fastpath.fast_plan("I'm going into a meeting", {}), [{"action": "listen_mode", "on": False}])
+        self.assertEqual(fastpath.fast_plan("only when I call you", {}), [{"action": "listen_mode", "on": False}])
+
+
+class Dictation(unittest.TestCase):
+    def test_wake_must_lead_while_typing(self):
+        self.assertTrue(server.wake_leads("Jadoo send"))
+        self.assertTrue(server.wake_leads("hey Jadoo, stop"))
+        self.assertFalse(server.wake_leads("right now I need to say Jaadu Bara Dev"))
+
+    def test_continue_last_prompt(self):
+        for c in ("continue typing", "one more prompt", "add to the prompt", "keep typing"):
+            self.assertEqual(fastpath.fast_plan(c, {}), [{"action": "start_typing", "app": "@last"}], c)
 
 
 class Learned(unittest.TestCase):

@@ -204,6 +204,20 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
                     r"(?: reply)?(?: in slack| on slack)?", c):
         return [{"action": "cx_issue", "issue": "latest"}]
 
+    # Ambient listening on/off ("always listen" / "only when I call you", "I'm in a meeting")
+    if re.fullmatch(r"(?:(?:always|keep|just) listen(?:ing)?(?: to me)?(?: always)?|listen (?:to me )?always|stay on|always on"
+                    r"|no (?:need for |more )?wake word|(?:i'?m|i am) (?:back|free)(?: now)?)", c):
+        return [{"action": "listen_mode", "on": True}]
+    if re.fullmatch(r"(?:only (?:listen |respond |reply )?when i (?:call|say) (?:you|your name|jadoo)|wake word(?: only| mode)?"
+                    r"|stop (?:always )?listening(?: to everything)?|(?:i'?m|i am) (?:in|going into|joining) (?:a |the )?(?:meeting|call)"
+                    r"|meeting mode)", c):
+        return [{"action": "listen_mode", "on": False}]
+
+    # PagerDuty triage ("pager duty", "pagerduty", "check alerts", "what paged")
+    if re.fullmatch(r"(?:open |start |check |run |do )?(?:pager ?duty|pager|pages?|(?:the |my )?(?:wealth )?alerts?|what paged)"
+                    r"(?: alerts?| issues?)?", c):
+        return [{"action": "pagerduty"}]
+
     # Gold CX triage and issue navigation ("gold cx", "issue 666", "ticket 12666")
     if re.fullmatch(r"(?:open |start |check |run |do )?gold[ -]?(?:c\.? ?x\.?|see ?ex|cee ?ex|c x|seeks)(?: issues?)?", c):
         return [{"action": "gold_cx"}]
@@ -239,6 +253,11 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     if m:
         app = resolve_app(m.group(1), running)
         return [{"action": "start_typing", "app": app}] if app else None
+
+    # continue dictating where the last prompt went ("continue", "one more prompt", "add to the prompt")
+    if re.fullmatch(FILLER + r"(?:continue (?:typing|the prompt|there|my prompt)|keep typing|type more|add more|one more prompt"
+                    r"|(?:add|write) (?:more |something )?(?:to|in) (?:the |my |that )?(?:last )?prompt|next prompt)", c):
+        return [{"action": "start_typing", "app": "@last"}]
 
     # start typing / dictation into Paradev
     if re.fullmatch(FILLER + r"(?:type|typing|start typing|i want to (?:start typing|type|give (?:a |the )?prompt)|let me type|"

@@ -27,7 +27,7 @@ import difflib
 import shutil
 import subprocess
 
-from actions import LAST_SAID, front_process, mac_context, press_keys, process_name, run_action, say, screen_snapshot, type_text
+from actions import LAST_SAID, front_process, in_call, mac_context, press_keys, process_name, run_action, say, screen_snapshot, type_text
 from agent import Agent
 from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
 from fastpath import fast_plan, split_app
@@ -38,10 +38,11 @@ import routines
 from planner import Planner, PlannerError
 
 HOME = Path.home() / ".jadoo"
-TYPING_IDLE = 120
+TYPING_IDLE = 300       # a long prompt with pauses to think must never time out
 ENROLL_IDLE = 60      # enrollment mode ends by itself after this long without a sample
 ECHO_WINDOW = 10      # seconds after Jadoo speaks during which hearing the same words is its own echo
-SEND_WORDS = {"send", "send it", "send that", "enter", "press enter", "hit enter", "submit", "go", "send now"}
+SEND_WORDS = {"send", "send it", "send that", "enter", "press enter", "hit enter", "submit", "go", "send now",
+              "bhej do", "bhejo", "bhej de", "bhej", "send kar do", "send karo"}
 STOP_WORDS = {"stop", "stop typing", "cancel", "done typing", "exit typing", "stop it"}
 CLEAR_WORDS = {"clear", "clear all", "clear it", "clear that", "delete all", "erase all"}
 CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do it", "go ahead", "yes go ahead",
@@ -50,6 +51,7 @@ CANCEL_WORDS = {"no", "cancel", "stop", "dont", "do not", "no thanks", "abort", 
 CONFIRM_WAIT = 45     # seconds to answer a confirmation question before it is cancelled
 OWNER_TRUST = 60      # a too-short follow-up counts if the owner was clearly verified this recently
 FRAGMENT_JOIN = 10    # a phrase that meant nothing is joined to the next one if it comes this soon
+AMBIENT_MIN_WORDS = 3  # without "Jadoo", Claude only looks at sentences this long (fast commands: any)
 FOLLOWUP = 20         # after a command works, keep listening this long without "Jadoo" (renewed by each one)
 STATE_FILE = HOME / "state.json"  # mode survives a brain restart (e.g. mid-dictation)
 MEMORY_SECONDS = 600  # short-term memory: what was said and done in the last 10 minutes
@@ -144,15 +146,25 @@ def strip_wake(text: str) -> tuple[bool, str]:
     return True, text[last.end():].strip(" ,.!?")
 
 
+def wake_leads(text: str) -> bool:
+    """"Jadoo …" at the start. While dictating, a sentence that only MENTIONS Jadoo midway
+    ("…right now I have to say Jadoo Paradev") is dictation, not a command."""
+    m = WAKE.search(text)
+    return bool(m) and not re.search(r"[a-z]", text[:m.start()], re.I)
+
+
 class Brain:
     def __init__(self):
         self.planner = Planner()
         self.mode = "command"          # or "typing"
         self.followup_until = 0.0
+        self.always = True             # ambient: act on the owner's own voice without "Jadoo" (needs a voiceprint)
         self.fragment: dict | None = None   # last phrase that meant nothing (maybe half a sentence)
         self.status = {"state": "idle", "text": "", "at": 0.0}  # what the floating bar shows
         self.last_typing = 0.0         # typing mode ends by itself after TYPING_IDLE seconds
         self.typing_proc = ""          # the app typing mode types into (process name)
+        self.last_typing_app = ""      # where the last prompt was dictated: "continue" goes back there
+        self.typed_tail = ("", 0.0)    # last chunk typed and when: continues a sentence in lower case
         self.draft_only = False        # Slack draft: only send/clear/stop, never type conversation
         self.lock = threading.Lock()   # one utterance at a time
         self.recent = Recent()
@@ -172,32 +184,40 @@ class Brain:
         self.restore_state()
 
     def _gold_cx(self) -> None:
-        """Background: list unreplied #gold-cx issues (headless Claude + the gold-cx skill, ~45 s),
-        then open one interactive Claude session in Cursor per issue that needs the owner."""
-        from actions import CX_REPO, CX_TOOLS, cursor_claude, cx_issues
-        tid = self.tasks.add("gold_cx", "Gold CX: check #gold-cx")
+        self._triage("gold cx", "Gold CX: check #gold-cx", "Draft reply for {id} (Cursor)")
+
+    def _pagerduty(self) -> None:
+        self._triage("pagerduty", "PagerDuty: check wealth alerts", "Investigate {id} (Cursor)", limit=3)
+
+    def _triage(self, skill: str, label: str, session_label: str, limit: int = 10) -> None:
+        """Background: list what needs the owner (headless Claude + the private skill, ~45 s), then
+        one interactive Claude session in Cursor per item, each tracked as a task."""
+        from actions import CX_REPO, CX_TOOLS, CX_STATE, PD_STATE, cursor_claude, cx_issues
+        state = CX_STATE if skill == "gold cx" else PD_STATE
+        tid = self.tasks.add(skill.replace(" ", "_"), label)
         try:
             env = {k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"}
             subprocess.run([shutil.which("claude") or "claude", "-p", "--output-format", "json",
-                            "--allowedTools", CX_TOOLS + ",Write,Bash(mkdir:*)", "--", "gold cx"],
+                            "--allowedTools", CX_TOOLS + ",Write,Bash(mkdir:*)", "--", skill],
                            cwd=CX_REPO, capture_output=True, text=True, timeout=300, env=env)
-            issues = cx_issues()
-            todo = [i for i in issues if i.get("needs_reply", True) and i.get("status") != "drafted"]
+            issues = cx_issues(state)
+            todo = [i for i in issues if i.get("needs_reply", True) and i.get("status") != "drafted"][:limit]
             for i in todo:
-                cursor_claude(f"gold cx {i['jira']}")
-                self.tasks.add("cx_session", f"Draft reply for {i['jira']} (Cursor)", jira=i["jira"])
+                cursor_claude(f"{skill} {i['jira']}")
+                self.tasks.add("cx_session", session_label.format(id=i["jira"]), jira=i["jira"])
                 time.sleep(1)
             waiting = len(issues) - len(todo)
-            msg = (f"{len(todo)} need you, sessions opened in Cursor" if todo else "Nothing needs you") + \
-                  (f". {waiting} more are waiting on others" if waiting else "")
-            self.recent.add("gold cx", msg + ": " + ", ".join(i["jira"] for i in todo))
-            log(f"gold cx: {msg}: {[i['jira'] for i in todo]}")
+            noun = "alert" if skill == "pagerduty" else "issue"
+            msg = (f"{len(todo)} {noun}{'s' if len(todo) != 1 else ''} need you, sessions opened in Cursor"
+                   if todo else f"No {noun}s need you") + (f". {waiting} more don't" if waiting else "")
+            self.recent.add(skill, msg + ": " + ", ".join(i["jira"] for i in todo))
+            log(f"{skill}: {msg}: {[i['jira'] for i in todo]}")
             self.tasks.update(tid, "done", msg)
             say(msg)
         except Exception as e:
-            log(f"gold cx failed: {e}")
+            log(f"{skill} failed: {e}")
             self.tasks.update(tid, "failed", str(e))
-            say("Gold CX failed")
+            say(f"{skill} failed")
 
     def _routine_loop(self) -> None:
         """Runs due routines as if the owner had said them; waits (up to 2 min) if Jadoo is busy."""
@@ -257,6 +277,27 @@ class Brain:
             # "send", "laptop", "Slack". A phrase that CAN be judged and doesn't match is still refused.
             return True, None
         return ok, score
+
+    def ambient_active(self) -> bool:
+        """Ambient listening only with a voiceprint: otherwise anyone talking nearby could drive the Mac."""
+        return self.always and self.voice is not None and self.voice.enrolled()
+
+    def _ambient_block(self, rest: str, audio: str | None) -> str | None:
+        """Why a phrase without "Jadoo" must be ignored, or None if it may be for Jadoo. Strict:
+        the owner's voice must be clearly verified (no short-phrase trust), and never during a call."""
+        if not self.ambient_active():
+            return "no voiceprint" if self.always else "ambient off"
+        if not rest:
+            return "empty"
+        if not audio or not Path(audio).exists():
+            return "no audio"
+        ok, score = self.voice.verify(audio)  # not voice_ok: colleagues' voices are never saved
+        if not ok or score is None:
+            return "not the owner" if score is not None else "too short to verify"
+        if in_call():
+            return "in a call"
+        self.owner_seen = time.time()
+        return None
 
     def enroll(self, action: str, count: int = 10) -> dict:
         with self.lock:
@@ -346,7 +387,8 @@ class Brain:
         self.status = {"state": state, "text": text[:160], "at": time.time()}
 
     def save_state(self) -> None:
-        STATE_FILE.write_text(json.dumps({"at": time.time(), "mode": self.mode, "typing_proc": self.typing_proc,
+        STATE_FILE.write_text(json.dumps({"at": time.time(), "mode": self.mode, "always": self.always,
+                                          "typing_proc": self.typing_proc,
                                           "draft_only": self.draft_only, "last_typing": self.last_typing}))
 
     def restore_state(self) -> None:
@@ -355,6 +397,7 @@ class Brain:
             s = json.loads(STATE_FILE.read_text())
         except (OSError, json.JSONDecodeError):
             return
+        self.always = s.get("always", True)
         if s.get("mode") == "typing" and time.time() - s.get("at", 0) < TYPING_IDLE:
             self.mode, self.typing_proc, self.draft_only = "typing", s.get("typing_proc", ""), s.get("draft_only", False)
             self.last_typing = time.time()
@@ -449,6 +492,8 @@ class Brain:
                 log("typing mode ended (idle)")
             if self.mode == "typing":
                 self.last_typing = time.time()
+                if woke and not self.draft_only and not wake_leads(text):
+                    woke, rest = False, text.strip()  # mentions Jadoo midway: keep it as dictation
                 ok, score = self.voice_ok(source, audio, text)
                 if not ok:
                     log(f"ignored (voice mismatch {score}) in typing mode: {text!r}")
@@ -456,11 +501,17 @@ class Brain:
                 # A phrase that is ONLY a control word acts on its own, with or without "Jadoo":
                 # people naturally just say "send" when done. Longer sentences are typed as usual.
                 lowered = re.sub(r"[^a-z ]", "", rest.lower()).strip()
+                if lowered.split(" ", 1)[-1] in SEND_WORDS and len(lowered.split()) <= 4:
+                    lowered = lowered.split(" ", 1)[-1]  # "Paradev bhej do", "ok send"
                 if lowered in SEND_WORDS:
                     press_keys("return")
                     self.recent.add("send", f"sent what was typed in {self.typing_proc or 'the app'}")
-                    self.mode = "command"
-                    log("typing: sent")
+                    self.typed_tail = ("", 0.0)
+                    if self.draft_only:
+                        self.mode = "command"
+                    # A prompt box (Paradev, Cursor…): stay in typing mode, so the next thing said is the
+                    # next prompt, typed in the same place. "stop" (or switching apps) ends it.
+                    log("typing: sent" + ("" if self.draft_only else "; still typing for the next prompt"))
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["sent"]}
                 if lowered in STOP_WORDS:
                     self.mode = "command"
@@ -479,7 +530,12 @@ class Brain:
                         self.mode = "command"  # the owner switched apps: never type into the wrong one
                         log(f"typing mode ended: {self.typing_proc} is no longer in front")
                         return {"ok": True, "mode": self.mode, "handled": False}
-                    type_text(text.strip() + " ")
+                    chunk, (prev, at) = text.strip(), self.typed_tail
+                    if (prev and time.time() - at < 15 and not prev.rstrip().endswith((".", "?", "!"))
+                            and chunk[:1].isupper() and not re.match(r"I\b|I'", chunk)):
+                        chunk = chunk[0].lower() + chunk[1:]  # the recogniser capitalises every phrase after a pause
+                    type_text(chunk + " ")
+                    self.typed_tail = (chunk, time.time())
                     self.recent.add("(dictation)", f"typed into {self.typing_proc}: {text.strip()[:120]!r}")
                     log(f"typed: {text!r}")
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["typed"]}
@@ -488,13 +544,22 @@ class Brain:
                 resume_mode = (self.mode, self.draft_only)
                 self.mode = "command"
 
+            addressed = woke
+            ambient_ok = False
             if not woke:
-                return {"ok": True, "mode": self.mode, "handled": False}
+                if not (self.always and self.mode == "command" and source == "voice"):
+                    return {"ok": True, "mode": self.mode, "handled": False}
+                rest = text.strip(" ,.!?")
+                why = self._ambient_block(rest, audio)
+                if why:  # never log what was said: it is usually the owner talking to someone else
+                    log(f"ambient: ignored a {len(rest.split())}-word phrase ({why})")
+                    return {"ok": True, "mode": self.mode, "handled": False}
+                ambient_ok = True
             if not rest:  # just "Jadoo" then a pause: the listener treats the next phrase as the command
                 return {"ok": True, "mode": self.mode, "handled": False, "arm": ""}
 
             resume_mode = locals().get("resume_mode")
-            ok, score = self.voice_ok(source, audio, text)
+            ok, score = (True, "ambient") if ambient_ok else self.voice_ok(source, audio, text)
             if not ok:
                 log(f"ignored (voice mismatch {score}): {text!r}")
                 self.set_status("rejected", "Not your voice")
@@ -508,43 +573,43 @@ class Brain:
             frag = self.fragment
             self.fragment = None
             joined = False
-            if frag and time.time() - frag["at"] < FRAGMENT_JOIN and fast_plan(rest, ctx) is None:
+            if frag and addressed and time.time() - frag["at"] < FRAGMENT_JOIN and fast_plan(rest, ctx) is None:
                 rest = f"{frag['text']} {rest}"
                 joined = True
                 log(f"joined split sentence: {rest!r}")
             app_only, words = split_app(rest, ctx.get("running_apps", []))
             arm = app_only if app_only and not words.strip() else None  # "Jadoo, Paradev" + pause
             actions, how = fast_plan(rest, ctx), "fast"
-            if actions is None and knowledge.RECALL.fullmatch(rest):
+            if actions is None and addressed and knowledge.RECALL.fullmatch(rest):
                 f = knowledge.facts()
                 say(("I remember: " + "; ".join(f[-5:])) if f else "Nothing yet. Say remember, and the fact")
                 return {"ok": True, "mode": self.mode, "handled": True, "results": f or ["nothing remembered"]}
-            if actions is None and knowledge.REMEMBER.fullmatch(rest) and not learned.TEACH.fullmatch(rest):
+            if actions is None and addressed and knowledge.REMEMBER.fullmatch(rest) and not learned.TEACH.fullmatch(rest):
                 fact = knowledge.REMEMBER.fullmatch(rest).group(1)
                 knowledge.remember(fact)
                 self.recent.add(rest, f"remembered: {fact}")
                 say("Got it")
                 return {"ok": True, "mode": self.mode, "handled": True, "results": [f"remembered: {fact}"]}
-            if actions is None and knowledge.FORGET.fullmatch(rest):  # a fact first; else falls through to shortcuts
+            if actions is None and addressed and knowledge.FORGET.fullmatch(rest):  # a fact first; else falls through to shortcuts
                 n = knowledge.forget(knowledge.FORGET.fullmatch(rest).group(1))
                 if n:
                     say(f"Forgot {n} thing{'s' if n > 1 else ''}")
                     return {"ok": True, "mode": self.mode, "handled": True, "results": [f"forgot {n}"]}
-            if actions is None and routines.parse(rest):  # "every weekday at 9, open Slack"
+            if actions is None and addressed and routines.parse(rest):  # "every weekday at 9, open Slack"
                 r = routines.parse(rest)
                 routines.add(r)
                 self.recent.add(rest, f"saved routine: {routines.describe(r)}")
                 log(f"routine saved: {routines.describe(r)}")
                 say("Routine saved")
                 return {"ok": True, "mode": self.mode, "handled": True, "results": [routines.describe(r)]}
-            if actions is None and routines.LIST.fullmatch(rest):
+            if actions is None and addressed and routines.LIST.fullmatch(rest):
                 say(routines.listing())
                 return {"ok": True, "mode": self.mode, "handled": True, "results": [routines.listing()]}
-            if actions is None and routines.DELETE.fullmatch(rest):
+            if actions is None and addressed and routines.DELETE.fullmatch(rest):
                 n = routines.delete(routines.DELETE.fullmatch(rest).group(1))
                 say(f"Deleted {n} routine{'s' if n != 1 else ''}" if n else "No routine like that")
                 return {"ok": True, "mode": self.mode, "handled": True, "results": [f"deleted {n}"]}
-            teach = learned.TEACH.fullmatch(rest) if actions is None else None
+            teach = learned.TEACH.fullmatch(rest) if actions is None and addressed else None
             if teach:  # "when I say focus mode, close Slack and open Paradev"
                 name, body = teach.group(1).strip(), teach.group(2).strip()
                 try:
@@ -560,24 +625,28 @@ class Brain:
                 log(f"shortcut saved: {name!r} -> {json.dumps(body_plan)}")
                 say("Saved")
                 return {"ok": True, "mode": self.mode, "handled": True, "results": [f"saved shortcut {name}"]}
-            if actions is None and learned.FORGET.fullmatch(rest):
+            if actions is None and addressed and learned.FORGET.fullmatch(rest):
                 name = learned.FORGET.fullmatch(rest).group(1)
                 gone = learned.forget(name)
                 self.recent.add(rest, f"forgot the shortcut {name!r}: it must not be run or recreated unless the owner teaches it again")
                 say("Forgotten" if gone else "I don't have that shortcut")
                 return {"ok": True, "mode": self.mode, "handled": True, "results": ["forgot" if gone else "not found"]}
-            if actions is None and learned.LIST.fullmatch(rest):
+            if actions is None and addressed and learned.LIST.fullmatch(rest):
                 say(learned.listing())
                 return {"ok": True, "mode": self.mode, "handled": True, "results": [learned.listing()]}
             hit = learned.lookup(rest) if actions is None else None
             if hit:
                 actions, how = [dict(a) for a in hit[1]], f"learned ({hit[0]})"
+            if actions is None and not addressed and len(rest.split()) < AMBIENT_MIN_WORDS:
+                log(f"ambient: ignored a {len(rest.split())}-word phrase (too short for Claude)")
+                return {"ok": True, "mode": self.mode, "handled": False}
             if actions is None:
-                how = "claude"
-                self.set_status("thinking", rest)
+                how = "claude" if addressed else "claude (ambient)"
+                if addressed:  # ambient: stay invisible until Claude decides it was meant for Jadoo
+                    self.set_status("thinking", rest)
                 app, action_words = split_app(rest, ctx.get("running_apps", []))
                 claude_text = f"App: {app}. Action: {action_words}" if app else rest
-                ctx = dict(ctx, screen=screen_snapshot(), recent=self.recent.text())
+                ctx = dict(ctx, screen=screen_snapshot(), recent=self.recent.text(), addressed=addressed)
                 try:
                     actions = self.planner.plan(claude_text, ctx)
                 except PlannerError as e:
@@ -591,6 +660,9 @@ class Brain:
                     log(f"typed (mentions Jadoo, not a command): {text!r}")
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["typed"]}
                 log(f"{rest!r} meant nothing; staying in {self.mode} mode")
+                return {"ok": True, "mode": self.mode, "handled": False}
+            if not actions and not addressed:
+                log("ambient: not for Jadoo")
                 return {"ok": True, "mode": self.mode, "handled": False}
             if not actions:
                 self.fragment = {"text": rest, "at": t0}  # timed from when it was said
@@ -616,11 +688,20 @@ class Brain:
                     self.set_status("confirming", f"About to {risky}. Say confirm")
                     log(f"waiting for confirmation: {risky}")
                     break
+                if a["action"] == "start_typing" and a.get("app") == "@last":
+                    a["app"] = self.last_typing_app or "Paradev"  # "continue": back to the last prompt box
                 try:
                     results.append(run_action(a))
-                    if a["action"] == "gold_cx":
-                        threading.Thread(target=self._gold_cx, daemon=True).start()
-                        say("Checking Gold CX")
+                    if a["action"] == "listen_mode":
+                        self.always = str(a.get("on", True)).lower() in ("true", "1", "on")
+                        enrolled = self.voice is not None and self.voice.enrolled()
+                        say(("Okay, I'm listening. No need to say Jadoo" if enrolled else
+                             "I need your voice first. Run jadoo enroll") if self.always else "Okay, only when you say Jadoo")
+                        continue
+                    if a["action"] in ("gold_cx", "pagerduty"):
+                        run = self._gold_cx if a["action"] == "gold_cx" else self._pagerduty
+                        threading.Thread(target=run, daemon=True).start()
+                        say("Checking Gold CX" if a["action"] == "gold_cx" else "Checking the alerts")
                         continue
                     if a["action"] == "cx_issue":  # the draft waits for "send" / edits by voice
                         self.mode, self.draft_only, self.last_typing = "typing", True, time.time()
@@ -650,6 +731,9 @@ class Brain:
                             results[-1] = f"no running task {n}"
                         continue
                     if a["action"] in ("start_typing", "slack_message"):  # slack: the draft waits for "send"
+                        if a["action"] == "start_typing":
+                            self.last_typing_app = a.get("app") or "Paradev"
+                        self.typed_tail = ("", 0.0)
                         self.mode = "typing"
                         self.last_typing = time.time()
                         self.draft_only = a["action"] == "slack_message"
@@ -665,7 +749,7 @@ class Brain:
             log(f"{rest!r} -> {json.dumps(actions)} via {how} in {time.time() - t0:.1f}s; results={results}; voice={score}")
             if actions and not any(a["action"] == "agent_task" for a in actions):
                 self.recent.add(rest, f"{how}: " + "; ".join(str(r) for r in results))
-            if (how == "claude" and not joined and self.mode == "command" and results and len(results) == len(actions)
+            if (how == "claude" and addressed and not joined and self.mode == "command" and results and len(results) == len(actions)
                     and not any(str(r).startswith("ERROR") for r in results) and learned.learnable(rest, actions)):
                 log(f"learned {learned.remember(rest, actions)!r} -> {[a['action'] for a in actions]}")
             out = {"ok": True, "mode": self.mode, "handled": True, "results": results,
@@ -714,7 +798,8 @@ def serve() -> None:
                 elif time.time() - st.get("at", 0) > 6 and st.get("state") in ("reply", "done", "rejected", "error"):
                     st = {"state": "idle", "text": ""}
                 return self._send(200, {"ok": True, "mode": brain.mode, "status": st, "tasks": brain.tasks.visible(),
-                                         "listen": max(0.0, round(brain.followup_until - time.time(), 1))})
+                                         "listen": max(0.0, round(brain.followup_until - time.time(), 1)),
+                                         "always": brain.ambient_active()})
             self._send(404, {"ok": False})
 
         def do_POST(self):

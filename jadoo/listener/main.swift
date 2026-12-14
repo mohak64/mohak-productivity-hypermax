@@ -73,6 +73,7 @@ final class Listener: NSObject {
     private var timer: DispatchSourceTimer?
     private var peak: Float = 0
     private var lastLevelLog = Date()
+    var always = false  // brain: ambient listening on (owner's verified voice, no "Jadoo" needed)
     var mode = "command" { didSet { DispatchQueue.main.async { self.onMode?(self.mode) } } }
     var paused = false
     var onMode: ((String) -> Void)?
@@ -188,7 +189,8 @@ final class Listener: NSObject {
         }
         let quiet = Date().timeIntervalSince(lastChange)
         if pttActive { return }  // holding the key: the release ends the phrase, not a pause
-        if !transcript.isEmpty && quiet >= silenceToEnd { finish(); return }
+        // Dictating: allow a longer breath between words before the phrase is cut and typed.
+        if !transcript.isEmpty && quiet >= (mode == "typing" ? 1.3 : silenceToEnd) { finish(); return }
         // Recognition tasks are limited to about a minute; recycle idle ones early.
         if transcript.isEmpty && Date().timeIntervalSince(taskStarted) > 50 { newTask() }
     }
@@ -216,10 +218,12 @@ final class Listener: NSObject {
         }
         armedUntil = .distantPast
         armedAudio = []
-        guard wake || ["typing", "enrolling", "confirming"].contains(mode) else { return }  // not for Jadoo: never stored or sent
+        // Without "Jadoo" a phrase goes to the brain only in typing/enrolling/confirming, or with ambient
+        // listening on (the brain then checks the voice and drops anything not meant for it, unlogged).
+        guard wake || ["typing", "enrolling", "confirming"].contains(mode) || (always && mode == "command") else { return }
         lastSentAudio = voiceAudio
         let wav = writeWav(voiceAudio)
-        send(text: outText, wav: wav)
+        send(text: outText, wav: wav, addressed: wake)
     }
 
     private func pollMode() {
@@ -231,6 +235,7 @@ final class Listener: NSObject {
             guard let data = data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let m = obj["mode"] as? String else { return }
             let listen = obj["listen"] as? Double ?? 0
+            let always = obj["always"] as? Bool ?? false
             if let rows = obj["tasks"] as? [[String: Any]] { overlay?.tasks(rows) }
             if let st = obj["status"] as? [String: Any], let s = st["state"] as? String {
                 let txt = st["text"] as? String ?? ""
@@ -239,6 +244,7 @@ final class Listener: NSObject {
             }
             self.q.async {
                 if m != self.mode { self.mode = m }
+                self.always = always
                 // a follow-up window opened by the brain on its own (e.g. after the screen agent finished)
                 if listen > 0, m == "command", self.armedUntil < Date().addingTimeInterval(listen - 1) {
                     self.armedPrefix = "Jadoo"; self.armedUntil = Date().addingTimeInterval(listen); self.armedAudio = []
@@ -257,7 +263,7 @@ final class Listener: NSObject {
         } catch { log("wav write failed: \(error)"); return nil }
     }
 
-    private func send(text: String, wav: URL?) {
+    private func send(text: String, wav: URL?, addressed: Bool = true) {
         guard let token = try? String(contentsOf: home.appendingPathComponent("token"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines) else { log("no token; is the brain running?"); return }
         var req = URLRequest(url: brainURL)
@@ -268,8 +274,8 @@ final class Listener: NSObject {
         var body: [String: Any] = ["text": text, "source": "voice"]
         if let w = wav { body["audio"] = w.path }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        log("heard: \(text)")
-        if mode == "command" { overlay?.set("thinking", "", local: true) }
+        if addressed || mode != "command" { log("heard: \(text)") }  // ambient side talk is never logged
+        if mode == "command" && addressed { overlay?.set("thinking", "", local: true) }
         URLSession.shared.dataTask(with: req) { data, _, error in
             if let w = wav { try? FileManager.default.removeItem(at: w) }
             guard let data = data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
