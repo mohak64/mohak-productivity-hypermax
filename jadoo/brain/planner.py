@@ -17,7 +17,7 @@ ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size"
                 "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task", "media",
                 "gold_cx", "cx_issue", "tasks_status", "cancel_task", "pagerduty", "listen_mode",
                 "slack_mention", "polish_text", "beekeeper_connect", "beekeeper_query",
-                "clipboard_history", "clipboard_paste", "slack_do"]
+                "clipboard_history", "clipboard_paste", "slack_do", "slack_activity"]
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -81,6 +81,9 @@ Actions (use exact app names from running_apps when the app is running; otherwis
   bullets/numbered (format the selected text). ALWAYS use these (and slack_message to open a person or
   channel) instead of agent_task for Slack; agent_task only for what has no shortcut (clicking one
   specific item in a list, reading content).
+- slack_activity {n}: "check activity 2" / "handle the second activity" / "activity number three": take item
+  n of Slack's Activity list and hand it to Claude in Cursor (finds the thread, links the CX ticket with
+  the OGold thread, drafts replies). n starts at 1 = newest.
 - slack_mention {name}: in a Slack message box being dictated, insert a real @-mention of a person or group
   ("tag wealth and lending devs", "cc Hrutvik"): types @name and picks Slack's suggestion.
 - beekeeper_connect {name}: connect Beekeeper Studio to a saved connection ("connect to <name>",

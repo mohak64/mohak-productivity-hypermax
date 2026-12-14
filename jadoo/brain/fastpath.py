@@ -246,6 +246,18 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     if m:
         return [{"action": "clipboard_paste", "n": ORD[m.group(1)]}]
 
+    # Slack Activity item N -> Claude ("check activity number 2", "second activity", "activity 3")
+    ORDN = {"first": 1, "1st": 1, "one": 1, "second": 2, "2nd": 2, "two": 2, "to": 2, "third": 3, "3rd": 3, "three": 3,
+            "fourth": 4, "4th": 4, "four": 4, "for": 4, "fifth": 5, "5th": 5, "five": 5, "sixth": 6, "six": 6}
+    m = (re.fullmatch(r"(?:please )?(?:check|open|handle|take|look at|see|pick|work on)?(?: the| this)? ?(?:slack )?activit(?:y|ies)"
+                      r"(?: (?:number|no|item|#))? (\w+)(?: (?:on|in) slack)?", c)
+         or re.fullmatch(r"(?:please )?(?:check|open|handle|take|look at|see|pick|work on)?(?: the)? ?(\w+) activity(?: item)?(?: (?:on|in) slack)?", c))
+    if m:
+        k = m.group(1)
+        n = int(k) if k.isdigit() else ORDN.get(k)
+        if n:
+            return [{"action": "slack_activity", "n": n}]
+
     # Slack by shortcut
     SLACK_OPS = [(r"(?:show|open|go to|check)(?: me)?(?: the| my)? (?:slack )?activit(?:y|ies)(?: (?:tab|dab))?(?: (?:on|in) slack)?|activity (?:tab|dab)(?: on slack)?", "activity"),
                  (r"(?:show|open|go to)(?: me)?(?: the| my)? (?:slack )?unreads?(?: (?:on|in) slack)?", "unreads"),

@@ -336,6 +336,19 @@ class SlackFixes1214(unittest.TestCase):
         self.assertEqual(started, ["next"])
 
 
+class SlackActivity(unittest.TestCase):
+    def test_phrases(self):
+        for said, n in [("check activity number 2", 2), ("please check this activity number 3", 3), ("second activity", 2)]:
+            self.assertEqual(fastpath.fast_plan(said, {}), [{"action": "slack_activity", "n": n}], said)
+        self.assertEqual(fastpath.fast_plan("show me the activity", {}), [{"action": "slack_do", "op": "activity"}])
+
+    def test_spoken_summary(self):
+        self.assertEqual(actions.activity_summary("New mention from Chethan Chowdry in thread in #gold-cx: any update. At 1:15 PM."),
+                         "Chethan Chowdry in #gold-cx")
+        self.assertEqual(actions.activity_summary("New message from Mohd Haider Raza in @Mohd Haider Raza: Hi. At 4:11 PM."),
+                         "DM from Mohd Haider Raza")
+
+
 class Clipboard(unittest.TestCase):
     def test_phrases(self):
         self.assertEqual(fastpath.fast_plan("clipboard history", {}), [{"action": "clipboard_history"}])

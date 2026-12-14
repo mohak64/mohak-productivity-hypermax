@@ -628,7 +628,10 @@ CX_REPO = Path.home() / "aspora-workspace" / "wealth"
 # Tools the per-issue Claude sessions may use without asking: reading Slack/files and saving a Slack
 # DRAFT. Anything else (DB queries, logs) Claude Code asks for in the terminal as usual.
 CX_TOOLS = ("mcp__claude_ai_Slack__slack_read_channel,mcp__claude_ai_Slack__slack_read_thread,"
-            "mcp__claude_ai_Slack__slack_send_message_draft,Read,Grep,Glob")
+            "mcp__claude_ai_Slack__slack_search_public_and_private,mcp__claude_ai_Slack__slack_send_message_draft,"
+            "Read,Grep,Glob")
+ACT_DIR = Path.home() / ".jadoo" / "activity"
+ACT_STATE = Path.home() / ".jadoo" / "activity.json"  # drafts written by the wealth repo's slack-activity skill
 _NEW_TERMINAL_JS = (
     'function run(argv) { Application("System Events").processes.byName(argv[0]).menuBars[0]'
     '.menuBarItems.byName("Terminal").menus[0].menuItems.byName("New Terminal").click(); }')
@@ -807,24 +810,79 @@ def beekeeper_query(query: str, connection: str | None = None, scroll_right: boo
     return f"ran {query}" + ("" if area else " (results still loading)") + (", scrolled right" if scroll_right else "")
 
 
+def _activity_items(pid: int, wid: int) -> list[dict]:
+    """Slack's Activity list (All tab), newest first: [{"label", "element_token"}]. Each row's
+    accessibility label is the whole item: "New mention from X in thread in #gold-cx: … At 1:15 PM." """
+    st = _cua("get_window_state", {"pid": pid, "window_id": wid, "include_screenshot": False, "max_elements": 700}, timeout=15)
+    lines, items, depth = st.get("tree_markdown", "").splitlines(), [], None
+    for line in lines:
+        ind = len(line) - len(line.lstrip())
+        if depth is None:
+            if re.search(r'AXList "All"', line):
+                depth = ind
+            continue
+        if ind <= depth:
+            break
+        m = re.match(r'\s*- \[(\d+)\] AXGroup "(.*)" \[actions=\[press\]\]$', line)
+        if m and ind == depth + 2:
+            items.append({"label": m.group(2).replace('\\"', '"'), "element_token": f"{st['snapshot_id']}:{m.group(1)}"})
+    return items
+
+
+def activity_summary(label: str) -> str:
+    """Short spoken form: "Chethan Chowdry in #gold-cx"."""
+    m = re.match(r"(?:New (?:message|mention) from |Reply, )?(.+?)(?: mentioned you)? in (?:thread in )?([#@]?[^:]+?):", label)
+    if not m:
+        return label[:60]
+    who, where = m.group(1), m.group(2).strip()
+    return f"DM from {who}" if where.startswith("@") else f"{who} in {where if where.startswith('#') else '#' + where}"
+
+
+def slack_activity(n: int | str = 1) -> str:
+    """Activity item N → open it in Slack, save its text, and start a Claude session in the wealth repo
+    with the slack-activity skill (finds the thread, links CX ↔ OGold, drafts replies; never sends).
+    The text goes through a file: it's written by other people and must never reach a shell."""
+    n = int(n)
+    _activate("Slack")
+    press_keys("cmd+shift+m")
+    time.sleep(0.9)
+    pid = int(subprocess.run(["pgrep", "-xn", "Slack"], capture_output=True, text=True).stdout.split()[0])
+    wid = _main_window(pid)
+    items = _activity_items(pid, wid)
+    if not 1 <= n <= len(items):
+        raise RuntimeError(f"Activity has {len(items)} items, no number {n}")
+    item = items[n - 1]
+    ACT_DIR.mkdir(parents=True, exist_ok=True)
+    (ACT_DIR / "item.json").write_text(json.dumps({"n": n, "label": item["label"],
+                                                   "captured_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, indent=1))
+    try:  # open it in Slack too, so the owner sees what Claude is working on
+        _cua("click", {"pid": pid, "window_id": wid, "element_token": item["element_token"]})
+    except Exception:
+        pass
+    cursor_claude(f"slack activity item {n} (details in ~/.jadoo/activity/item.json)")
+    return f"activity {n}: {activity_summary(item['label'])}"
+
+
 def cursor_claude(prompt: str, folder: str = str(CX_REPO)) -> str:
     """New terminal in Cursor, cd to the folder, start an interactive `claude` with the prompt."""
     proc = _activate("Cursor", need_window=True)
     _osascript(_NEW_TERMINAL_JS, "JavaScript", proc)
     time.sleep(1.5)  # the new terminal takes focus
-    type_text(f'cd {json.dumps(folder)} && claude --allowedTools "{CX_TOOLS}" -- {json.dumps(prompt)}', press_enter=True)
+    import shlex  # single-quoted: nothing in the prompt can be expanded by the shell ($, `, ")
+    type_text(f"cd {shlex.quote(folder)} && claude --allowedTools {shlex.quote(CX_TOOLS)} -- {shlex.quote(prompt)}", press_enter=True)
     return f"Cursor terminal: claude {prompt!r}"
 
 
 def cx_issues(state: Path | None = None) -> list[dict]:
     """Issues from the Gold CX and PagerDuty state files (or one of them), each with its channel."""
     out = []
-    for f in ([state] if state else (CX_STATE, PD_STATE)):
+    for f in ([state] if state else (CX_STATE, PD_STATE, ACT_STATE)):
         try:
             d = json.loads(f.read_text())
         except (OSError, json.JSONDecodeError):
             continue
-        out += [dict(i, channel=d.get("channel", ""), _mtime=f.stat().st_mtime) for i in d.get("issues", [])]
+        # an issue may carry its own channel (activity drafts span #gold-cx and the OGold channels)
+        out += [dict(i, channel=i.get("channel") or d.get("channel", ""), _mtime=f.stat().st_mtime) for i in d.get("issues", [])]
     return out
 
 
@@ -932,7 +990,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "slack_do": slack_do, "clipboard_history": clipboard_history, "clipboard_paste": clipboard_paste, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "slack_do": slack_do, "slack_activity": slack_activity, "clipboard_history": clipboard_history, "clipboard_paste": clipboard_paste, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
     "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 

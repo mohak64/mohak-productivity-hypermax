@@ -884,6 +884,11 @@ class Brain:
                             say(f"No running task {n}")
                             results[-1] = f"no running task {n}"
                         continue
+                    if a["action"] == "slack_activity":
+                        what = results[-1].split(": ", 1)[-1]
+                        self.tasks.add("cx_session", f"Activity {a.get('n', 1)}: {what} (Claude in Cursor)")
+                        say(f"{what}. Claude is on it")
+                        continue
                     if a["action"] == "slack_do" and a.get("op") == "edit_last":
                         # the edit box is open: what he says next is typed into it; "save"/"send" saves
                         self.mode, self.draft_only, self.last_typing = "typing", False, time.time()
