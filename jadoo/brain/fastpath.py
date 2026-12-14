@@ -15,6 +15,8 @@ ALIASES = {
     "chrome": "Google Chrome", "google chrome": "Google Chrome", "crome": "Google Chrome", "krome": "Google Chrome",
     "paradev": "Paradev", "para dev": "Paradev", "paradav": "Paradev", "paradave": "Paradev", "para dave": "Paradev",
     "parade": "Paradev", "para": "Paradev", "paradise": "Paradev", "parody": "Paradev", "paradox": "Paradev", "parra": "Paradev", "superset": "Paradev",
+    "beekeeper": "Beekeeper Studio", "bee keeper": "Beekeeper Studio", "beekeeper studio": "Beekeeper Studio",
+    "biggie": "Beekeeper Studio", "bheegi": "Beekeeper Studio", "bigi": "Beekeeper Studio", "be keeper": "Beekeeper Studio",
     "slack": "Slack", "cursor": "Cursor", "cursive": "Cursor", "curser": "Cursor", "kursor": "Cursor",
     "kar": "Cursor", "car sir": "Cursor", "cursor app": "Cursor", "finder": "Finder", "terminal": "Terminal", "notes": "Notes",
     "safari": "Safari", "mail": "Mail", "calendar": "Calendar", "spotify": "Spotify", "whatsapp": "WhatsApp",
@@ -214,6 +216,15 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
                     r"|stop (?:always )?listening(?: to everything)?|(?:i'?m|i am) (?:in|going into|joining) (?:a |the )?(?:meeting|call)"
                     r"|meeting mode)", c):
         return [{"action": "listen_mode", "on": False}]
+
+    # Beekeeper: "connect to <name>" / "connect Beekeeper <name>" (names from Beekeeper's saved list)
+    m = re.fullmatch(r"(?:connect|connect to|connect (?:beekeeper|bee keeper|biggie|bheegi)(?: to)?|(?:beekeeper|biggie|bheegi) connect(?: to)?"
+                     r"|open (?:the )?connection)\s+(.+?)(?: (?:in|on) (?:beekeeper|biggie|bheegi))?", c)
+    if m:
+        import beekeeper
+        name = beekeeper.match(m.group(1))
+        if name:
+            return [{"action": "beekeeper_connect", "name": name}]
 
     # in a message box: real @-mentions and grammar fixes
     m = re.fullmatch(r"(?:and )?(?:cc (?:and )?)?(?:tag|mention)\s+(.+)", c)

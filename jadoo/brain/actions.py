@@ -386,9 +386,10 @@ def polish_text() -> str:
     return "rewrote the text"
 
 
-def open_url(url: str) -> str:
-    subprocess.run(["open", url], check=True, timeout=20)
-    return f"opened {url}"
+def open_url(url: str, app: str | None = None) -> str:
+    """Open a link, in a given browser when asked ("Google Chrome"), else the default one."""
+    subprocess.run(["open", "-a", app, url] if app else ["open", url], check=True, timeout=20)
+    return f"opened {url[:80]}" + (f" in {app}" if app else "")
 
 
 LAST_SAID = {"text": "", "at": 0.0}
@@ -512,6 +513,51 @@ def _main_window(pid: int) -> int:
     return max(wins, key=lambda w: w["bounds"]["width"] * w["bounds"]["height"])["window_id"]
 
 
+def beekeeper_connect(name: str) -> str:
+    """Connect Beekeeper Studio to the saved connection the owner named (matched against
+    Beekeeper's own saved list, so renamed/new connections just work): disconnect from another
+    one first, select it in the left list, press Connect (what a double-click does)."""
+    import beekeeper
+    target = beekeeper.match(name)
+    if not target:
+        raise RuntimeError(f"no saved Beekeeper connection like {name!r}")
+    _activate("Beekeeper Studio", need_window=True)
+    pid = int(subprocess.run(["pgrep", "-xn", "Beekeeper Studio"], capture_output=True, text=True).stdout.split()[0])
+    wins = _cua("list_windows", {"pid": pid})["windows"]
+    win = max(wins, key=lambda w: w["bounds"]["width"] * w["bounds"]["height"])
+    title = win.get("title", "")
+    if title.startswith(target + " - "):
+        return f"already connected to {target}"
+    if " - Beekeeper Studio" in title and not title.startswith("Beekeeper Studio"):
+        menu_click("Beekeeper Studio", ["File", "Disconnect"])  # connected elsewhere: back to the list
+        time.sleep(1.5)
+    names = beekeeper.saved_names()
+
+    def row_for(label: str) -> bool:  # longest saved name that starts the label is this one
+        text = re.sub(r"^link\s+", "", label or "").strip()
+        owners = [n for n in names if text.lower().startswith(n.lower() + " ") or text.lower() == n.lower()]
+        return bool(owners) and max(owners, key=len) == target
+
+    sess = {"pid": pid, "window_id": win["window_id"], "session": "jadoo-beekeeper", "include_screenshot": False,
+            "tree_format": "elements"}
+    for _ in range(6):  # the list renders a moment after disconnecting
+        st = _cua("get_window_state", dict(sess, query=target.split()[0]), timeout=8)
+        rows = [e for e in st.get("elements", []) if e.get("role") in ("AXLink", "AXButton") and row_for(e.get("label", ""))]
+        if rows:
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError(f"{target} isn't in Beekeeper's connection list")
+    _cua("click", {"pid": pid, "window_id": win["window_id"], "session": "jadoo-beekeeper", "element_token": rows[0]["element_token"]})
+    time.sleep(0.6)
+    st = _cua("get_window_state", dict(sess, query="Connect"), timeout=8)
+    btn = [e for e in st.get("elements", []) if e.get("role") == "AXButton" and (e.get("label") or "").strip().lower() == "connect"]
+    if not btn:
+        raise RuntimeError(f"selected {target} but found no Connect button")
+    _cua("click", {"pid": pid, "window_id": win["window_id"], "session": "jadoo-beekeeper", "element_token": btn[0]["element_token"]})
+    return f"connecting Beekeeper to {target}"
+
+
 def cursor_claude(prompt: str, folder: str = str(CX_REPO)) -> str:
     """New terminal in Cursor, cd to the folder, start an interactive `claude` with the prompt."""
     proc = _activate("Cursor", need_window=True)
@@ -626,7 +672,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "polish_text": polish_text, "listen_mode": listen_mode,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "beekeeper_connect": beekeeper_connect, "polish_text": polish_text, "listen_mode": listen_mode,
     "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 

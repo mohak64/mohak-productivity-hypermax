@@ -27,6 +27,8 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 | "Jadoo, open the draft" / "the draft in Slack" | opens the latest Gold CX or PagerDuty draft | CX |
 | "always listen" / "I'm going into a meeting" | ambient listening on/off: no "Jadoo" needed for your own voice (see 25 below) | mode |
 | "open leave tracker on Slack and type a message" → dictate → "Jadoo, tag wealth and lending devs" → "Jadoo, fix the grammar" → "send" | compose a Slack message by voice; nothing is posted until "send" | Slack |
+| "connect to <name>" / "connect Beekeeper <name>" | Beekeeper Studio connects to that saved connection: the name is matched (misheard too) against Beekeeper's own saved list, so renamed/new connections just work; disconnects from another one first, selects the row and presses Connect (same as a double-click). Private mishearings of names: `~/.jadoo/beekeeper.json` | apps |
+| "Beekeeper disconnect" | Beekeeper Studio → File → Disconnect (saved shortcut) | apps |
 | "continue typing" / "one more prompt" | dictate into the last prompt box again (after "send", typing already stays on; "stop" ends it) | typing |
 | "Jadoo, issue 666" / "issue 12666" | opens that issue's thread, clicks into the reply box, types the saved draft if Slack's is missing; then "remove …" / "add …" edits it (screen agent, sending blocked) and "send" sends | CX |
 | any command Claude worked out before (same or nearly the same words) | **replayed with no AI** (~0.5 s instead of ~3 s) | learned |

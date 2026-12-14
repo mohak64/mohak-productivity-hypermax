@@ -16,7 +16,7 @@ import time
 ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size", "menu_click",
                 "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task", "media",
                 "gold_cx", "cx_issue", "tasks_status", "cancel_task", "pagerduty", "listen_mode",
-                "slack_mention", "polish_text"]
+                "slack_mention", "polish_text", "beekeeper_connect"]
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -76,6 +76,9 @@ Actions (use exact app names from running_apps when the app is running; otherwis
   front (Chrome, Paradev, Cursor…), except chat apps (Slack, WhatsApp, Mail…) where it is Paradev. Use for "start typing", "I want to give a prompt", "let me type".
 - slack_mention {name}: in a Slack message box being dictated, insert a real @-mention of a person or group
   ("tag wealth and lending devs", "cc Hrutvik"): types @name and picks Slack's suggestion.
+- beekeeper_connect {name}: connect Beekeeper Studio to a saved connection ("connect to <name>",
+  "connect Beekeeper <name>"; names are often misheard). Pass the name as he said it; Jadoo matches it
+  against Beekeeper's saved connection list.
 - polish_text {}: fix the grammar / reframe / make the English better of the text in the focused box
   (Slack draft, prompt). Never use agent_task to rewrite a draft.
 - slack_message {to, text}: "open leave tracker on Slack and type a message" = slack_message with
@@ -113,7 +116,7 @@ Actions (use exact app names from running_apps when the app is running; otherwis
   recent history to understand it.
 - tasks_status {}: "what are my tasks / what's running / what happened to that task".
 - cancel_task {id}: "cancel task 3".
-- open_url {url}: open a website; use a Google search URL for "search for X".
+- open_url {url, app?}: open a website (app "Google Chrome" to force Chrome); use a Google search URL for "search for X".
 - say {text}: speak to the owner. Use it (alone) to ANSWER when he asks you a question ("what's on my
   screen?", "what does this error mean?", "how many CX issues are left?", "what time is it in Dubai?"):
   1-2 short sentences, max ~30 words, plain and direct, from the screen / recent history / your own
