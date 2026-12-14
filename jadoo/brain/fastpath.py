@@ -1,0 +1,188 @@
+"""Instant handling for the most common commands, without asking Claude.
+
+Claude takes ~1.5 s even when warm; these patterns cover most everyday commands and run in
+milliseconds. Anything that doesn't match cleanly (or names an app we can't resolve) returns
+None and goes to Claude as usual, so the fast path can never do something Claude wouldn't.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+
+# Spoken names -> app names (speech recognition spellings included).
+ALIASES = {
+    "chrome": "Google Chrome", "google chrome": "Google Chrome", "crome": "Google Chrome", "krome": "Google Chrome",
+    "paradev": "Paradev", "para dev": "Paradev", "paradav": "Paradev", "paradave": "Paradev", "para dave": "Paradev",
+    "parade": "Paradev", "para": "Paradev", "paradise": "Paradev", "parody": "Paradev", "paradox": "Paradev", "parra": "Paradev", "superset": "Paradev",
+    "slack": "Slack", "cursor": "Cursor", "cursive": "Cursor", "curser": "Cursor", "kursor": "Cursor",
+    "kar": "Cursor", "car sir": "Cursor", "cursor app": "Cursor", "finder": "Finder", "terminal": "Terminal", "notes": "Notes",
+    "safari": "Safari", "mail": "Mail", "calendar": "Calendar", "spotify": "Spotify", "whatsapp": "WhatsApp",
+    "system settings": "System Settings", "settings app": "System Settings", "textedit": "TextEdit",
+    "text edit": "TextEdit", "vs code": "Visual Studio Code", "vscode": "Visual Studio Code",
+    "raycast": "Raycast", "zoom": "zoom.us", "granola": "Granola", "notion": "Notion",
+}
+
+TARGET = {"laptop": "laptop", "macbook": "laptop", "mac": "laptop", "laptop screen": "laptop",
+          "monitor": "monitor", "screen": "monitor", "external monitor": "monitor", "big screen": "monitor",
+          "display": "monitor", "external display": "monitor"}
+
+FILLER = r"(?:please\s+|can you\s+|could you\s+|just\s+)?"
+THE = r"(?:the\s+|my\s+)?"
+
+
+def resolve_app(spoken: str, running: list[str]) -> str | None:
+    s = spoken.lower().strip(" .,!?")
+    s = re.sub(r"\b(app|application|window)\b", "", s).strip()
+    if not s or s in ("it", "this", "that"):
+        return None
+    if s in ALIASES:
+        return ALIASES[s]
+    by_lower = {a.lower(): a for a in running}
+    if s in by_lower:
+        return by_lower[s]
+    close = difflib.get_close_matches(s, list(by_lower) + list(ALIASES), n=1, cutoff=0.8)
+    if close:
+        return by_lower.get(close[0]) or ALIASES.get(close[0])
+    return None
+
+
+def split_app(command: str, running: list[str]) -> tuple[str | None, str]:
+    """The main grammar is "<app>, <action>" ("Paradev, type", "Chrome, move to monitor").
+    Returns (app, action words) when the command starts with an app name, else (None, command)."""
+    words = re.sub(r"[,.!?]", " ", command.lower()).split()
+    if words and words[0] == "please":
+        words = words[1:]
+    for n in (3, 2, 1):  # longest app name first ("google chrome", "system settings")
+        if len(words) >= n:
+            name = " ".join(words[:n])
+            exact = name in ALIASES or name in {a.lower() for a in running}
+            app = resolve_app(name, running) if exact or n == 1 else None
+            if app:
+                return app, " ".join(words[n:])
+    return None, command
+
+
+def app_first_plan(app: str, rest: str) -> list[dict] | None:
+    """Action words that follow an app name. None = let Claude handle it (with the app given)."""
+    r = re.sub(r"^(?:please|can you|just)\s+", "", rest.strip())
+    r = re.sub(r"\s+please$", "", r)
+    if r in ("", "open", "launch", "start", "show", "switch", "go", "focus", "bring up", "open it"):
+        return [{"action": "open_app", "app": app}]
+    if re.fullmatch(r"(?:start\s+)?(?:type|typing|dictate|dictation|write|prompt|ask|give (?:a |the )?prompt)", r):
+        return [{"action": "start_typing", "app": app}]
+    m = re.fullmatch(r"(?:(?:move|go|take|send|put|shift|bring)\s+)?(?:it\s+)?(?:back\s+)?(?:to|on|onto|in)?\s*" + THE
+                     + r"(laptop screen|external monitor|external display|big screen|laptop|macbook|monitor|screen|display)", r)
+    if m:
+        return [{"action": "open_app", "app": app}, {"action": "move_window", "target": TARGET[m.group(1)], "app": app}]
+    if re.fullmatch(r"(?:make (?:it )?)?full ?screen", r):
+        return [{"action": "window_size", "mode": "full_screen", "app": app}]
+    if re.fullmatch(r"(?:make (?:it )?)?(?:maximi[sz]e(?:d)?|max|fill(?: the)? screen|fill|big)", r):
+        return [{"action": "window_size", "mode": "maximize", "app": app}]
+    if r in ("close", "quit", "exit", "kill", "close it", "quit it"):
+        return [{"action": "quit_app", "app": app}]
+    if r in ("hide", "minimise", "minimize", "hide it"):
+        return [{"action": "hide_app", "app": app}]
+    if r in ("send", "send it", "enter", "submit"):
+        return [{"action": "press_keys", "keys": "return", "app": app}]
+    return None
+
+
+def slack_plan(command: str) -> list[dict] | None:
+    """"message rutvik can you check the logs", "tell dhwaj that …", "slack shabbir …",
+    "send a message to gold backend dev saying …". Only when the name is a known contact.
+    Keeps the original capitalisation of the message text."""
+    import contacts
+    c = command.strip(" .!?")
+    m = re.fullmatch(r"(?:send\s+)?(?:a\s+)?(?:slack\s+)?(?:message|msg|ping|text|slack|tell|ask|dm)\s+(?:to\s+)?(.+)",
+                     c, re.I)
+    if not m:
+        return None
+    words = m.group(1).replace(",", " ").replace(":", " ").split()
+    # exact names first, longest first ("gold backend dev …"); fuzzy only for short names, so a
+    # fuzzy match can never swallow the start of the message ("gold backend dev that I …")
+    tries = [(n, False) for n in range(min(5, len(words) - 1), 0, -1)] + \
+            [(n, True) for n in range(min(2, len(words) - 1), 0, -1)]
+    for n, fuzzy in tries:
+        who = contacts.find(" ".join(words[:n]), fuzzy=fuzzy)
+        if who:
+            text = re.sub(r"^(?:saying|that|to say|asking|and say)\s+", "", " ".join(words[n:]), flags=re.I).strip()
+            return [{"action": "slack_message", "to": who["name"], "text": text}] if text else None
+    return None
+
+
+def fast_plan(command: str, context: dict) -> list[dict] | None:
+    c = command.lower().strip(" .,!?")
+    c = re.sub(r"[,\s]+please$", "", re.sub(r"^please[,\s]+", "", c))
+    running = context.get("running_apps", [])
+
+    # Main grammar: "<app>, <action>"
+    app, rest = split_app(command, running)
+    if app == "Slack" and rest:
+        # split_app lowercases; take the original-case text after the word "Slack"
+        tail = re.sub(r"^\W*(?:please\s+)?slack[\s,:]+", "", command.strip(), flags=re.I)
+        planned = slack_plan(tail) or slack_plan("message " + tail)  # "Slack, Jane, <text>"
+        if planned:
+            return planned
+    if app:
+        return app_first_plan(app, rest)
+
+    planned = slack_plan(command)
+    if planned:
+        return planned
+
+    # type in X / start typing in X / dictate in X / write in X
+    m = re.fullmatch(FILLER + r"(?:start\s+)?(?:typing|type|dictate|dictating|write|writing)\s+(?:in|into|on|to)\s+" + THE + r"(.+)", c)
+    if m:
+        app = resolve_app(m.group(1), running)
+        return [{"action": "start_typing", "app": app}] if app else None
+
+    # start typing / dictation into Paradev
+    if re.fullmatch(FILLER + r"(?:type|typing|start typing|i want to (?:start typing|type|give (?:a |the )?prompt)|let me type|"
+                    r"take (?:my )?dictation|type for me|start dictation)", c):
+        return [{"action": "start_typing", "app": "Paradev"}]
+
+
+    # move [app] to the laptop/monitor  |  take/send/put/shift ... to ...
+    m = re.fullmatch(FILLER + r"(?:move|take|send|put|shift|throw|bring)\s+(?:(.+?)\s+)?(?:to|on|onto)\s+" + THE
+                     + r"(laptop screen|external monitor|external display|big screen|laptop|macbook|mac|monitor|screen|display)", c)
+    if m:
+        target = TARGET[m.group(2)]
+        spoken = re.sub(r"\s+back$", "", m.group(1) or "")
+        if not spoken or spoken in ("it", "this", "this window", "the window", "window"):
+            return [{"action": "move_window", "target": target}]
+        app = resolve_app(spoken, running)
+        return [{"action": "move_window", "target": target, "app": app}] if app else None
+
+    # full screen [app] / make [app] full screen / maximize [app]
+    m = re.fullmatch(FILLER + r"(?:make\s+)?(?:(.+?)\s+)?(full ?screen|maximi[sz]e(?:d)?|fill(?: the)? screen)"
+                     + r"(?:\s+(.+))?", c)
+    if m and not (m.group(1) and m.group(3)):
+        spoken_app = m.group(1) or m.group(3)
+        mode = "full_screen" if m.group(2).startswith("full") else "maximize"
+        if not spoken_app or spoken_app in ("it", "this", "this window"):
+            return [{"action": "window_size", "mode": mode}]
+        app = resolve_app(spoken_app, running)
+        return [{"action": "window_size", "mode": mode, "app": app}] if app else None
+
+    # open X in/on the monitor|laptop  ->  open, then move that app's window
+    m = re.fullmatch(FILLER + r"(?:open|launch|start|bring)\s+(.+?)\s+(?:in|on|to)\s+" + THE
+                     + r"(laptop screen|external monitor|external display|big screen|laptop|macbook|monitor|screen|display)", c)
+    if m:
+        app = resolve_app(m.group(1), running)
+        target = TARGET[m.group(2)]
+        return [{"action": "open_app", "app": app}, {"action": "move_window", "target": target, "app": app}] if app else None
+
+    # open/launch/start/switch to X
+    m = re.fullmatch(FILLER + r"(?:open|launch|start|switch to|go to|show)\s+(.+)", c)
+    if m and m.group(1) not in ("typing",):
+        app = resolve_app(m.group(1), running)
+        return [{"action": "open_app", "app": app}] if app else None
+
+    # quit/close X (app names only; "close this tab" etc. go to Claude)
+    m = re.fullmatch(FILLER + r"(?:quit|close|exit|kill)\s+(.+)", c)
+    if m:
+        app = resolve_app(m.group(1), running)
+        return [{"action": "quit_app", "app": app}] if app else None
+
+    return None

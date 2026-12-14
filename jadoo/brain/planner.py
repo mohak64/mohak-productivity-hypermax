@@ -1,0 +1,193 @@
+"""Turns a spoken command into a list of whitelisted actions, using the Claude Code CLI.
+
+Runs `claude -p` headless with no built-in tools (`--tools ""`), so Claude can only *decide*;
+it cannot run commands, read files or touch anything. `--json-schema` forces the reply into
+ACTION_SCHEMA, and actions.run_action executes only names from that whitelist. Uses the
+person's existing Claude Code login; no API key.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+
+ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size", "menu_click",
+                "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task"]
+
+ACTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "actions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ACTION_NAMES},
+                    "app": {"type": "string"},
+                    "target": {"type": "string", "enum": ["monitor", "laptop"]},
+                    "mode": {"type": "string", "enum": ["full_screen", "maximize"]},
+                    "path": {"type": "array", "items": {"type": "string"}},
+                    "keys": {"type": "string"},
+                    "text": {"type": "string"},
+                    "press_enter": {"type": "boolean"},
+                    "url": {"type": "string"},
+                    "to": {"type": "string"},
+                    "task": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["actions"],
+    "additionalProperties": False,
+}
+
+SYSTEM_PROMPT = """You are Jadoo, the voice assistant on the owner's Mac. You receive one spoken command
+(transcribed by speech recognition, so expect small mishearings) plus the Mac's current state, and you
+reply ONLY with a list of actions in the given JSON schema. You never run anything yourself.
+
+Actions (use exact app names from running_apps when the app is running; otherwise the normal macOS app name):
+- open_app {app}: launch or bring an app to the front.
+- quit_app {app} / hide_app {app}
+- move_window {target: monitor|laptop, app?}: move a window to the external monitor or the laptop screen
+  (maximized). Without app it moves the frontmost window.
+- window_size {mode: full_screen|maximize, app?}: full_screen = macOS full screen; maximize = fill the
+  screen but keep the Dock visible.
+- menu_click {app, path}: click a menu item, path from the menu bar, e.g. Paradev settings =
+  {app:"Paradev", path:["Paradev","Settings"]}. Paradev menus: Paradev(Settings, Hide Paradev, Quit
+  Paradev), File(New Window, Add Project from Folder…, Close Window), View(Reload, Zoom In, Zoom Out,
+  Toggle Full Screen), Window(Minimize, Fill, Center), Help(Documentation, Keyboard Shortcuts).
+- press_keys {keys, app?}: e.g. "cmd+t", "cmd+w", "return", "escape", "ctrl+shift+up".
+- type_text {text, press_enter?, app?}: type text into the focused field.
+- start_typing {app?}: the owner wants to dictate into an app. If he does not clearly name another app, it
+  is ALWAYS Paradev (where his Claude Code session is) — never pick the app that happens to be in front. Use for "start typing", "I want to give a prompt", "let me type".
+- slack_message {to, text}: draft a Slack message to a person or channel from the contacts list (use
+  the contact's name as "to"; "text" is exactly what the owner wants to say, cleaned of filler words but not
+  reworded). It is only typed, not sent: the owner says "send" afterwards. Use for "message X", "tell X
+  that…", "ping X on Slack", "send X a message saying…". If the person is not in the contacts list,
+  say so instead.
+- agent_task {task}: hand the request to Jadoo's screen agent, which can SEE and operate any app (read
+  the window, click buttons and links, scroll, fill fields, navigate inside apps and web pages). Use it
+  whenever the request needs looking at or working inside what is on screen and no action above does
+  it: "open the second result", "reply to the last message saying …", "click Approve", "in Jira move
+  AS-123 to done", "scroll down", "what does this error say". "task" = the request in clear words,
+  naming the app if known. Do not combine it with other actions.
+- open_url {url}: open a website; use a Google search URL for "search for X".
+- say {text}: speak a very short question or refusal (max ~8 words). Do NOT use it to confirm
+  successful actions; the action itself is the confirmation.
+
+The owner usually speaks as "<app>, <action>" ("Paradev, open settings", "Chrome, new tab"); the app has
+then already been identified for you and arrives as "App: <name>. Action: <words>". Apply the action to
+that app.
+
+Speech recognition often mishears app names. On this Mac: "para", "parade", "paradise", "paradave", "para dev" =
+Paradev (its process is called Superset); "cursive", "curser", "kar", "car sir" = Cursor (the code
+editor, a different app from Paradev); "crome", "krome" = Google Chrome. Paradev and Cursor are never
+the same app. When a window action names an app, always pass that app in "app".
+
+Rules: do exactly what was asked, nothing extra. Several steps are fine ("open Chrome and move it to the
+monitor" = open_app then move_window with app). Never invent apps that do not exist.
+
+When to stay silent (return an EMPTY actions list, no say): the owner is often talking to teammates near the
+mic, and speech recognition can start a sentence with something that sounds like "Jadoo". If the text is
+not an instruction for you (he is talking ABOUT Jadoo, chatting with someone, thinking aloud, giving
+feedback, or the phrase is cut off / meaningless), do nothing and say nothing. Speaking up when not
+addressed is worse than missing a command, because he can simply repeat it.
+Only use say when the text is clearly a request to you that you cannot do: it is ambiguous (ask one
+short question), impossible with these actions, or destructive beyond them (deleting files, sending
+messages, payments)."""
+
+
+class PlannerError(RuntimeError):
+    pass
+
+
+def _claude_args(streaming: bool, effort: str) -> list[str]:
+    claude = shutil.which("claude")
+    if not claude:
+        raise PlannerError("Claude Code CLI ('claude') not found on PATH")
+    args = [claude, "-p", "--no-session-persistence", "--strict-mcp-config", "--tools", "",
+            "--setting-sources", "", "--effort", effort,
+            "--system-prompt", SYSTEM_PROMPT, "--json-schema", json.dumps(ACTION_SCHEMA)]
+    if streaming:
+        args += ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+    else:
+        args += ["--output-format", "json"]
+    return args
+
+
+def _actions_from(result: dict) -> list[dict]:
+    if result.get("is_error") or not isinstance(result.get("structured_output"), dict):
+        raise PlannerError(f"claude error: {str(result.get('result'))[:300]}")
+    actions = result["structured_output"].get("actions", [])
+    return [a for a in actions if isinstance(a, dict) and a.get("action") in ACTION_NAMES]
+
+
+def _prompt(command: str, context: dict) -> str:
+    import contacts
+    return (f"Mac state: {json.dumps(context)}\nSlack contacts: {contacts.names_for_prompt()}"
+            f"\n\nSpoken command: {command}")
+
+
+def plan(command: str, context: dict, timeout: float = 60, effort: str = "low") -> list[dict]:
+    """One-shot: starts a fresh `claude -p` (~6 s). Used when the brain service isn't running."""
+    proc = subprocess.run(_claude_args(False, effort) + [_prompt(command, context)],
+                          capture_output=True, text=True, timeout=timeout)
+    try:
+        result = json.loads(proc.stdout)
+    except json.JSONDecodeError as e:
+        raise PlannerError(f"claude returned no JSON: {proc.stderr.strip()[:300] or proc.stdout[:300]}") from e
+    return _actions_from(result)
+
+
+class Planner:
+    """Keeps one `claude -p --input-format stream-json` process alive and sends each command as a
+    new user turn: ~1.5 s per command instead of ~6 s, and Claude remembers recent commands, so
+    follow-ups ("now move it back") work. Restarts the process after MAX_TURNS or any failure."""
+
+    MAX_TURNS = 40
+
+    def __init__(self, effort: str = "low"):
+        self.effort = effort
+        self.proc: subprocess.Popen | None = None
+        self.turns = 0
+
+    def _start(self) -> None:
+        self.close()
+        self.proc = subprocess.Popen(_claude_args(True, self.effort), stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.turns = 0
+
+    def close(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            try:
+                self.proc.stdin.close()
+                self.proc.terminate()
+                self.proc.wait(timeout=3)
+            except Exception:
+                self.proc.kill()
+        self.proc = None
+
+    def plan(self, command: str, context: dict) -> list[dict]:
+        for attempt in (1, 2):
+            if not self.proc or self.proc.poll() is not None or self.turns >= self.MAX_TURNS:
+                self._start()
+            try:
+                msg = {"type": "user", "message": {"role": "user", "content": _prompt(command, context)}}
+                self.proc.stdin.write(json.dumps(msg) + "\n")
+                self.proc.stdin.flush()
+                while True:
+                    line = self.proc.stdout.readline()
+                    if not line:
+                        raise PlannerError("claude process ended")
+                    event = json.loads(line)
+                    if event.get("type") == "result":
+                        self.turns += 1
+                        return _actions_from(event)
+            except (PlannerError, BrokenPipeError, json.JSONDecodeError, OSError):
+                self.close()
+                if attempt == 2:
+                    raise
+        return []

@@ -1,2 +1,5 @@
 .DS_Store
 *.log
+jadoo/.venv/
+jadoo/build/
+__pycache__/

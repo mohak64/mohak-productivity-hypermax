@@ -1,0 +1,312 @@
+"""The only things Jadoo can do on the Mac.
+
+Claude (via the Claude Code CLI) never runs anything itself: it returns a list of actions
+from this whitelist, and `run_action` executes each one. Adding a capability = add a function
+here + its entry in ACTION_SCHEMA / the system prompt in planner.py.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+WINDOW_TOOLS = REPO / "raycast-scripts" / "lib" / "window-tools.sh"
+
+
+# ---------------------------------------------------------------- helpers
+
+class PermissionMissing(RuntimeError):
+    pass
+
+
+def _osascript(script: str, lang: str = "AppleScript", *args: str) -> str:
+    cmd = ["osascript"] + (["-l", "JavaScript"] if lang == "JavaScript" else []) + ["-e", script, *args]
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    if out.returncode != 0:
+        err = out.stderr.strip()
+        # -1719/-25211: no Accessibility; -1743: not allowed to send Apple events (Automation)
+        if any(k in err for k in ("assistive access", "(-1719)", "(-25211)", "(-1743)", "Not authorized to send Apple events")):
+            raise PermissionMissing("Jadoo needs Accessibility and Automation permission "
+                                    f"(System Settings > Privacy & Security). macOS said: {err[:200]}")
+        raise RuntimeError(err or "osascript failed")
+    return out.stdout.strip()
+
+
+def _process_name(app: str) -> str:
+    """System Events process name for an app name ("Paradev" runs as process "Superset")."""
+    js = """
+    function run(argv) {
+      const name = argv[0];
+      const se = Application('System Events');
+      let id = null;
+      try { id = Application(name).id(); } catch (e) {}
+      const procs = se.processes();
+      for (const p of procs) {
+        try { if ((id && p.bundleIdentifier() === id) || p.name() === name) return p.name(); } catch (e) {}
+      }
+      return name;
+    }"""
+    return _osascript(js, "JavaScript", app)
+
+
+def _activate(app: str, need_window: bool = False) -> str:
+    """Open/bring the app forward; returns its System Events process name. With need_window,
+    also waits (up to 15 s, e.g. a cold start of Cursor) until the app has a window, so a
+    following window action never falls back to some other app's window."""
+    subprocess.run(["open", "-a", app], check=True, capture_output=True, timeout=20)
+    proc = _process_name(app)
+    deadline = time.time() + (15 if need_window else 3)
+    while time.time() < deadline:
+        try:
+            front = _osascript('tell application "System Events" to get name of first process whose frontmost is true')
+            wins = int(_osascript(f'tell application "System Events" to count windows of process "{proc}"')) if need_window else 1
+        except PermissionMissing:
+            raise
+        except RuntimeError:
+            front, wins = "", 0
+        if front == proc and wins > 0:
+            return proc
+        time.sleep(0.15)
+    if need_window:
+        raise RuntimeError(f"{app} has no window to move")
+    return proc
+
+
+def _window_tools(*args: str) -> str:
+    out = subprocess.run([str(WINDOW_TOOLS), *args], capture_output=True, text=True, timeout=30)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or "window-tools failed")
+    return out.stdout.strip()
+
+
+# ---------------------------------------------------------------- actions
+
+def open_app(app: str) -> str:
+    _activate(app)
+    return f"opened {app}"
+
+
+def quit_app(app: str) -> str:
+    _osascript(f'tell application "{app}" to quit')
+    return f"quit {app}"
+
+
+def hide_app(app: str) -> str:
+    proc = _process_name(app)
+    _osascript(f'tell application "System Events" to set visible of process "{proc}" to false')
+    return f"hid {app}"
+
+
+def _front_process() -> str:
+    return _osascript('tell application "System Events" to get name of first process whose frontmost is true')
+
+
+def front_process() -> str:
+    try:
+        return _front_process()
+    except RuntimeError:
+        return ""
+
+
+def process_name(app: str) -> str:
+    return _process_name(app)
+
+
+def move_window(target: str, app: str | None = None) -> str:
+    proc = _activate(app, need_window=True) if app else _front_process()
+    return _window_tools("move", target, "--process", proc)
+
+
+def window_size(mode: str, app: str | None = None) -> str:
+    proc = _activate(app, need_window=True) if app else _front_process()
+    return _window_tools("size", {"full_screen": "full", "maximize": "dock"}[mode], "--process", proc)
+
+
+def menu_click(app: str, path: list[str]) -> str:
+    """Click a menu item, e.g. app="Paradev", path=["Paradev", "Settings…"]."""
+    _activate(app)
+    proc = _process_name(app)
+    js = """
+    function run(argv) {
+      const [proc, ...path] = argv;
+      const se = Application('System Events');
+      let node = se.processes.byName(proc).menuBars[0].menuBarItems.byName(path[0]).menus[0];
+      for (let i = 1; i < path.length - 1; i++) node = node.menuItems.byName(path[i]).menus[0];
+      // match the last item loosely: "Settings" also finds "Settings…"
+      const want = path[path.length - 1].replace(/[.…]+$/, '').toLowerCase();
+      const item = node.menuItems().find(m => { try { return (m.name() || '').replace(/[.…]+$/, '').toLowerCase() === want; } catch (e) { return false; } });
+      if (!item) throw new Error('menu item not found: ' + path.join(' > '));
+      item.click();
+      return path.join(' > ');
+    }"""
+    return "clicked " + _osascript(js, "JavaScript", proc, *path)
+
+
+KEY_CODES = {"return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "esc": 53,
+             "left": 123, "right": 124, "down": 125, "up": 126}
+MODIFIERS = {"cmd": "command down", "command": "command down", "shift": "shift down",
+             "ctrl": "control down", "control": "control down", "opt": "option down",
+             "option": "option down", "alt": "option down"}
+
+
+def press_keys(keys: str, app: str | None = None) -> str:
+    """keys like "cmd+n", "ctrl+shift+up", "return"."""
+    if app:
+        _activate(app)
+    parts = [p.strip().lower() for p in keys.split("+") if p.strip()]
+    mods = [MODIFIERS[p] for p in parts[:-1]]
+    key = parts[-1]
+    using = f" using {{{', '.join(mods)}}}" if mods else ""
+    if key in KEY_CODES:
+        _osascript(f'tell application "System Events" to key code {KEY_CODES[key]}{using}')
+    else:
+        _osascript(f'tell application "System Events" to keystroke {json.dumps(key)}{using}')
+    return f"pressed {keys}"
+
+
+def type_text(text: str, press_enter: bool = False, app: str | None = None) -> str:
+    """Types by pasting (reliable for any characters), then restores the clipboard."""
+    if app:
+        _activate(app)
+    old = subprocess.run(["pbpaste"], capture_output=True).stdout
+    subprocess.run(["pbcopy"], input=text.encode(), check=True)
+    _osascript('tell application "System Events" to keystroke "v" using command down')
+    time.sleep(0.15)
+    if press_enter:
+        _osascript('tell application "System Events" to key code 36')
+    time.sleep(0.1)
+    subprocess.run(["pbcopy"], input=old)
+    return "typed text" + (" and pressed Enter" if press_enter else "")
+
+
+PROMPT_CACHE = Path.home() / ".jadoo" / "prompt-path.json"
+
+# Finds Paradev's agent prompt box (AXTextArea described "Prompt", placeholder "Ask the agent…"),
+# focuses and clicks it. Remembers the index path to it, so later calls take ~0.2 s instead of a
+# ~3.5 s search of the window's accessibility tree; the cached path is re-checked every time.
+_FOCUS_PROMPT_JS = """
+function run(argv) {
+  const [proc, cached] = argv;
+  const se = Application('System Events');
+  const p = se.processes.byName(proc);
+  const wins = p.windows();
+  const isPrompt = el => { try { const r = el.role(); return (r === 'AXTextArea' || r === 'AXTextField') &&
+      ((el.description() || '') + ' ' + (el.attributes.byName('AXPlaceholderValue').value() || '')).toLowerCase().match(/prompt|ask the agent/); } catch (e) { return false; } };
+  const follow = path => { let el = wins[path[0]]; for (const i of path.slice(1)) el = el.uiElements()[i]; return el; };
+  let el = null, path = null;
+  if (cached) { try { const c = JSON.parse(cached); const cand = follow(c); if (isPrompt(cand)) { el = cand; path = c; } } catch (e) {} }
+  if (!el) {
+    const queue = wins.map((w, i) => [w, [i]]);
+    let n = 0;
+    while (queue.length && n < 6000) {
+      const [cur, pth] = queue.shift(); n++;
+      if (pth.length > 1 && isPrompt(cur)) { el = cur; path = pth; break; }
+      try { cur.uiElements().forEach((c, i) => queue.push([c, pth.concat([i])])); } catch (e) {}
+    }
+  }
+  if (!el) throw new Error('prompt box not found');
+  try { el.attributes.byName('AXFocused').value = true; } catch (e) {}
+  const [x, y] = el.position(), [w, h] = el.size();
+  return JSON.stringify({ path, x: Math.round(x + w / 2), y: Math.round(y + h / 2) });
+}"""
+
+
+def focus_prompt(app: str = "Paradev") -> str:
+    proc = _activate(app)
+    cached = PROMPT_CACHE.read_text() if PROMPT_CACHE.exists() else ""
+    found = json.loads(_osascript(_FOCUS_PROMPT_JS, "JavaScript", proc, cached))
+    # JXA can't do a positional System Events click; AppleScript can.
+    _osascript(f'tell application "System Events" to click at {{{found["x"]}, {found["y"]}}}')
+    PROMPT_CACHE.parent.mkdir(exist_ok=True)
+    PROMPT_CACHE.write_text(json.dumps(found["path"]))
+    return f"focused the {app} prompt"
+
+
+def start_typing(app: str = "Paradev") -> str:
+    """Typing mode: bring the app forward and, for Paradev, click into the agent prompt box,
+    so everything the owner says next is typed there until "Jadoo send" / "Jadoo stop"."""
+    if app == "Paradev":
+        return focus_prompt(app) + "; typing mode on"
+    _activate(app)
+    return f"typing mode in {app}"
+
+
+def slack_message(to: str, text: str = "") -> str:
+    """Open the Slack DM/channel for a known contact (by Slack ID, so never the wrong person)
+    and type the message as a draft. Nothing is sent: the brain switches to typing mode and
+    the owner says "send" to press Enter."""
+    import contacts
+    c = contacts.find(to)
+    if not c:
+        raise RuntimeError(f"no Slack contact matching {to!r}")
+    team = contacts.load().get("slack_team", "")
+    kind = "channel" if c.get("channel") or c["slack"].startswith(("C", "G")) else "user"
+    subprocess.run(["open", f"slack://{kind}?team={team}&id={c['slack']}"], check=True, timeout=20)
+    proc = _process_name("Slack")
+    for _ in range(40):  # Slack to the front (cold start can take a few seconds)
+        try:
+            if _osascript('tell application "System Events" to get name of first process whose frontmost is true') == proc:
+                break
+        except RuntimeError:
+            pass
+        time.sleep(0.15)
+    time.sleep(1.0)  # let the conversation load; the message box gets focus on its own
+    if text:
+        type_text(text)
+    return f"drafted Slack message to {c['name']} (say 'send')"
+
+
+def open_url(url: str) -> str:
+    subprocess.run(["open", url], check=True, timeout=20)
+    return f"opened {url}"
+
+
+LAST_SAID = {"text": "", "at": 0.0}
+
+
+def say(text: str) -> str:
+    LAST_SAID.update(text=text, at=time.time())  # so the brain can ignore its own voice
+    subprocess.Popen(["say", "-r", "210", text])
+    return f"said: {text}"
+
+
+# ---------------------------------------------------------------- dispatch
+
+def agent_task(task: str = "") -> str:
+    return "agent started"  # the brain starts the agent itself (it runs in the background)
+
+
+ACTIONS = {
+    "open_app": open_app, "quit_app": quit_app, "hide_app": hide_app,
+    "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
+    "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
+    "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
+}
+
+
+def run_action(action: dict) -> str:
+    name = action.get("action")
+    if name not in ACTIONS:
+        raise ValueError(f"unknown action {name!r}")
+    args = {k: v for k, v in action.items() if k != "action" and v not in (None, "", [])}
+    return ACTIONS[name](**args)
+
+
+def mac_context() -> dict:
+    """What Claude needs to pick exact app names and targets."""
+    js = """
+    ObjC.import('AppKit'); ObjC.import('CoreGraphics');
+    const se = Application('System Events');
+    const apps = se.processes.whose({backgroundOnly: false})().map(p => { try { return p.displayedName(); } catch (e) { return null; } }).filter(Boolean);
+    let front = ''; try { front = se.processes.whose({frontmost: true})[0].displayedName(); } catch (e) {}
+    const s = $.NSScreen.screens; const screens = [];
+    for (let i = 0; i < s.count; i++) { const x = s.objectAtIndex(i); const id = ObjC.unwrap(x.deviceDescription.objectForKey('NSScreenNumber'));
+      screens.push((x.localizedName.js) + ($.CGDisplayIsBuiltin(id) ? ' (laptop)' : ' (monitor)')); }
+    JSON.stringify({running_apps: apps, frontmost_app: front, displays: screens});"""
+    try:
+        return json.loads(_osascript(js, "JavaScript"))
+    except Exception:
+        return {}

@@ -1,0 +1,7 @@
+{
+  "slack_team": "T0123456789",
+  "contacts": [
+    {"name": "Jane Doe", "slack": "U0123456789", "say": ["jane", "jane doe"]},
+    {"name": "#team-dev", "slack": "C0123456789", "channel": true, "say": ["team dev", "dev channel"]}
+  ]
+}

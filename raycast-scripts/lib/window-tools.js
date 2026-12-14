@@ -47,8 +47,14 @@ function dockInset(all) {
   return Math.round(tile + 14);
 }
 
+// Target process: the frontmost app by default, or a named process when the caller passes
+// --process "<System Events process name>" (Jadoo does, so "move Cursor" never moves
+// whatever else happens to be in front).
+let TARGET_PROCESS = null;
+
 function frontWindow() {
-  const proc = Application('System Events').processes.whose({ frontmost: true })[0];
+  const se = Application('System Events');
+  const proc = TARGET_PROCESS ? se.processes.byName(TARGET_PROCESS) : se.processes.whose({ frontmost: true })[0];
   // windows[0] is not always the real window (e.g. in full screen an app can expose a thin
   // title-bar window first), so prefer the app's main window, then its largest window.
   const wins = proc.windows();
@@ -176,6 +182,8 @@ function isMaximizedAboveDock(win, scr, inset) {
 }
 
 function run(argv) {
+  const pi = argv.indexOf('--process');
+  if (pi >= 0) { TARGET_PROCESS = argv[pi + 1]; argv = argv.slice(0, pi).concat(argv.slice(pi + 2)); }
   const [cmd, arg] = argv;
   const all = screens();
   const inset = dockInset(all);

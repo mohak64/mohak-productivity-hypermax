@@ -1,0 +1,410 @@
+"""Jadoo brain service: keeps Claude warm and runs actions. The listener app talks to it.
+
+    python server.py            # normally started by launchd (see setup/install-jadoo.sh)
+
+Listens on 127.0.0.1 only and requires the token in ~/.jadoo/token (created on first run,
+readable only by this user), so other machines and other users cannot drive this Mac.
+
+POST /utterance  {"text": "...", "source": "voice"|"text", "audio": "/path/to.wav"?}
+    The listener sends: every utterance that contains the wake word, and, while in typing
+    mode, every utterance. Returns {"ok", "mode", "handled", "results"|"error"}.
+GET  /health
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import difflib
+import subprocess
+
+from actions import LAST_SAID, front_process, mac_context, press_keys, process_name, run_action, say, type_text
+from agent import Agent
+from guard import ENTER_KEYS, MESSAGING_APPS, RISKY_LABEL
+from fastpath import fast_plan, split_app
+from planner import Planner, PlannerError
+
+HOME = Path.home() / ".jadoo"
+TYPING_IDLE = 120
+ENROLL_IDLE = 60      # enrollment mode ends by itself after this long without a sample
+ECHO_WINDOW = 10      # seconds after Jadoo speaks during which hearing the same words is its own echo
+SEND_WORDS = {"send", "send it", "send that", "enter", "press enter", "hit enter", "submit", "go", "send now"}
+STOP_WORDS = {"stop", "stop typing", "cancel", "done typing", "exit typing", "stop it"}
+CLEAR_WORDS = {"clear", "clear all", "clear it", "clear that", "delete all", "erase all"}
+CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do it", "go ahead", "yes go ahead",
+                 "ok do it", "okay do it", "send it", "yes send it", "yes send", "approve", "proceed"}
+CANCEL_WORDS = {"no", "cancel", "stop", "dont", "do not", "no thanks", "abort", "never mind", "nevermind"}
+CONFIRM_WAIT = 45     # seconds to answer a confirmation question before it is cancelled
+PORT = int(os.environ.get("JADOO_PORT", "47823"))
+LOG = HOME / "jadoo.log"
+
+# Wake word as speech recognition tends to write it ("Jadoo", "Jadu", "Ja do", "Jaadu", "Judo"...),
+# ANYWHERE in the utterance: whatever follows the last "Jadoo" is the command. When that isn't
+# really a command (the owner talking about Jadoo), Claude returns nothing, so Jadoo stays silent.
+WAKE = re.compile(r"\b(?:(?:hey|hi|ok|okay)[,\s]+)?(?:ja+\s?d(?:o+|u+|ue|ew)|judo)\b[,.!?\s]*", re.I)
+
+
+def token() -> str:
+    HOME.mkdir(mode=0o700, exist_ok=True)
+    f = HOME / "token"
+    if not f.exists():
+        f.write_text(secrets.token_hex(24))
+        f.chmod(0o600)
+    return f.read_text().strip()
+
+
+def log(msg: str) -> None:
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+    print(line, flush=True)
+    with LOG.open("a") as fh:
+        fh.write(line + "\n")
+
+
+def plan_risk(a: dict, front_app: str) -> str | None:
+    """The guard's rules, applied to tier 0/1 actions (the agent has guard.py as a hook)."""
+    app = a.get("app") or front_app
+    if a["action"] == "menu_click":
+        label = " > ".join(a.get("path", []))
+        if RISKY_LABEL.search(label) or re.search(r"\b(move to trash|empty trash)\b", label, re.I):
+            return f"choose {label} in {app}"
+    if a["action"] == "press_keys":
+        keys = set(re.split(r"[+\s]+", a.get("keys", "").lower()))
+        if {"cmd", "command"} & keys and ENTER_KEYS & keys:
+            return f"press Command Enter in {app}"
+        if {"cmd", "command"} & keys and {"delete", "backspace"} & keys:
+            return f"press Command Delete in {app}"
+        if ENTER_KEYS & keys and app in MESSAGING_APPS:
+            return f"press Enter in {app}, which sends"
+    if a["action"] == "type_text" and a.get("press_enter") and app in MESSAGING_APPS:
+        return f"type and send in {app}"
+    return None
+
+
+def woke_stop(text: str) -> bool:
+    woke, rest = strip_wake(text)
+    return woke and re.sub(r"[^a-z ]", "", rest.lower()).strip() in ("stop", "stop it", "cancel", "abort", "enough")
+
+
+def strip_wake(text: str) -> tuple[bool, str]:
+    """(had_wake_word, text after the wake word)."""
+    last = None
+    for last in WAKE.finditer(text):
+        pass
+    if not last:
+        return False, text.strip()
+    return True, text[last.end():].strip(" ,.!?")
+
+
+class Brain:
+    def __init__(self):
+        self.planner = Planner()
+        self.mode = "command"          # or "typing"
+        self.last_typing = 0.0         # typing mode ends by itself after TYPING_IDLE seconds
+        self.typing_proc = ""          # the app typing mode types into (process name)
+        self.draft_only = False        # Slack draft: only send/clear/stop, never type conversation
+        self.lock = threading.Lock()   # one utterance at a time
+        self.agent = Agent(on_finish=self._agent_done, log=log)
+        self.confirm_since = 0.0
+        self.pending: list[dict] | None = None   # tier 0/1 actions waiting for "confirm"
+        self.voice = None              # VoiceLock, loaded in the background at startup (~5-15 s)
+        self.voice_ready = threading.Event()
+        self.enroll_target = 0
+        self.last_enroll = 0.0
+        threading.Thread(target=self._load_voice, daemon=True).start()
+
+    def _load_voice(self) -> None:
+        try:
+            from voice_lock import VoiceLock
+            self.voice = VoiceLock()
+            log(f"voice lock loaded; enrolled={self.voice.enrolled()} {self.voice.cfg}")
+        except Exception as e:
+            log(f"voice lock unavailable: {e}")
+        finally:
+            self.voice_ready.set()
+
+    def voice_ok(self, source: str, audio: str | None) -> tuple[bool, float | None]:
+        """Typed commands (CLI on this Mac) are trusted. Spoken ones must match the owner's
+        voiceprint once one is enrolled; before enrollment every voice is accepted."""
+        if source != "voice":
+            return True, None
+        self.voice_ready.wait(timeout=30)
+        if self.voice is None or not self.voice.enrolled():
+            return True, None
+        if not audio or not Path(audio).exists():
+            return False, None
+        return self.voice.verify(audio)
+
+    def enroll(self, action: str, count: int = 10) -> dict:
+        with self.lock:
+            self.voice_ready.wait(timeout=60)
+            if self.voice is None:
+                return {"ok": False, "error": "voice model not available"}
+            if action == "start":
+                self.voice.reset()
+                self.voice.cfg, self.voice.print = {}, None
+                self.enroll_target = count
+                self.last_enroll = time.time()
+                self.mode = "enrolling"
+                log(f"enrollment started ({count} phrases)")
+            elif action == "cancel":
+                self.mode = "command"
+            return {"ok": True, "mode": self.mode, "samples": self.voice.sample_count(),
+                    "target": self.enroll_target, "enrolled": self.voice.enrolled(), "config": self.voice.cfg}
+
+    def _agent_done(self, outcome: dict) -> None:
+        status = outcome.get("status")
+        if status == "confirm":
+            self.mode = "confirming"
+            self.confirm_since = time.time()
+            say(f"{outcome.get('text', 'This step is irreversible')}. Confirm?")
+        else:
+            self.mode = "command"
+            if status == "done":
+                subprocess.Popen(["afplay", "/System/Library/Sounds/Glass.aiff"])
+            elif status == "failed":
+                say("Couldn't do it. " + outcome.get("text", "")[:80])
+
+    def is_echo(self, text: str) -> bool:
+        """True when the mic picked up Jadoo's own spoken reply."""
+        said = LAST_SAID["text"].lower()
+        if not said or time.time() - LAST_SAID["at"] > ECHO_WINDOW:
+            return False
+        heard = strip_wake(text)[1].lower()
+        return said in heard or difflib.SequenceMatcher(None, said, heard).ratio() > 0.6
+
+    def handle(self, text: str, source: str, audio: str | None) -> dict:
+        with self.lock:
+            if source == "voice" and self.is_echo(text):
+                log(f"ignored own voice: {text!r}")
+                return {"ok": True, "mode": self.mode, "handled": False}
+            if self.mode == "agent":
+                if woke_stop(text):
+                    self.agent.stop()
+                    self.mode = "command"
+                    log("agent stopped by voice")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["stopped"]}
+                return {"ok": True, "mode": self.mode, "handled": False}  # busy: ignore other speech
+            if self.mode == "confirming":
+                if time.time() - self.confirm_since > CONFIRM_WAIT:
+                    self.mode = "command"
+                    log("confirmation timed out; cancelled")
+                else:
+                    ok, score = self.voice_ok(source, audio)
+                    if not ok:
+                        log(f"ignored confirmation from another voice ({score})")
+                        return {"ok": False, "mode": self.mode, "handled": False}
+                    answer = re.sub(r"[^a-z ]", "", strip_wake(text)[1].lower()).strip()
+                    if answer in CONFIRM_WORDS:
+                        if self.pending is not None:
+                            todo, self.pending = self.pending, None
+                            self.mode = "command"
+                            results = [run_action(a) for a in todo]
+                            log(f"confirmed by voice; ran {[a['action'] for a in todo]}")
+                            return {"ok": True, "mode": self.mode, "handled": True, "results": results}
+                        self.mode = "agent"
+                        self.agent.resume_confirmed()
+                        log("confirmed by voice; agent continues")
+                        return {"ok": True, "mode": self.mode, "handled": True, "results": ["confirmed"]}
+                    if answer in CANCEL_WORDS:
+                        self.pending = None
+                        self.mode = "command"
+                        say("Cancelled")
+                        log("confirmation declined")
+                        return {"ok": True, "mode": self.mode, "handled": True, "results": ["cancelled"]}
+                    return {"ok": True, "mode": self.mode, "handled": False}
+            if self.mode == "enrolling" and time.time() - self.last_enroll > ENROLL_IDLE:
+                self.mode = "command"
+                log("enrollment cancelled (idle); samples kept so far: "
+                    f"{self.voice.sample_count() if self.voice else 0}")
+            woke, rest = strip_wake(text)
+            if source == "text":
+                woke, rest = True, rest if woke else text.strip()
+
+            if self.mode == "enrolling":
+                if source != "voice" or not audio:
+                    return {"ok": False, "mode": self.mode, "handled": False}
+                kept = self.voice.add_sample(audio)
+                self.last_enroll = time.time()
+                n = self.voice.sample_count()
+                log(f"enrollment sample {n}/{self.enroll_target} {'kept' if kept else 'too short, skipped'}")
+                if n >= self.enroll_target:
+                    cfg = self.voice.finalize()
+                    self.mode = "command"
+                    log(f"enrollment done: {cfg}")
+                    say("Voice saved. I will only listen to you now.")
+                return {"ok": True, "mode": self.mode, "handled": True, "kept": kept,
+                        "results": [f"sample {n}/{self.enroll_target}"]}
+            if self.mode == "typing" and time.time() - self.last_typing > TYPING_IDLE:
+                self.mode = "command"
+                log("typing mode ended (idle)")
+            if self.mode == "typing":
+                self.last_typing = time.time()
+                ok, score = self.voice_ok(source, audio)
+                if not ok:
+                    log(f"ignored (voice mismatch {score}) in typing mode: {text!r}")
+                    return {"ok": False, "mode": self.mode, "handled": False, "error": "voice not recognised"}
+                # A phrase that is ONLY a control word acts on its own, with or without "Jadoo":
+                # people naturally just say "send" when done. Longer sentences are typed as usual.
+                lowered = re.sub(r"[^a-z ]", "", rest.lower()).strip()
+                if lowered in SEND_WORDS:
+                    press_keys("return")
+                    self.mode = "command"
+                    log("typing: sent")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["sent"]}
+                if lowered in STOP_WORDS:
+                    self.mode = "command"
+                    log("typing: stopped")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["stopped"]}
+                if lowered in CLEAR_WORDS:
+                    press_keys("cmd+a")
+                    press_keys("delete")
+                    log("typing: cleared")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["cleared"]}
+                if not woke:
+                    if self.draft_only:
+                        log("draft waiting for send/clear/stop; not typing conversation")
+                        return {"ok": True, "mode": self.mode, "handled": False}
+                    if self.typing_proc and front_process() != self.typing_proc:
+                        self.mode = "command"  # the owner switched apps: never type into the wrong one
+                        log(f"typing mode ended: {self.typing_proc} is no longer in front")
+                        return {"ok": True, "mode": self.mode, "handled": False}
+                    type_text(text.strip() + " ")
+                    log(f"typed: {text!r}")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["typed"]}
+                # "Jadoo …" while typing: it's a command, never typed. Leave typing mode for it, but
+                # restore it below if the phrase turned out to mean nothing (a mishearing).
+                resume_mode = (self.mode, self.draft_only)
+                self.mode = "command"
+
+            if not woke:
+                return {"ok": True, "mode": self.mode, "handled": False}
+            if not rest:  # just "Jadoo" then a pause: the listener treats the next phrase as the command
+                return {"ok": True, "mode": self.mode, "handled": False, "arm": ""}
+
+            resume_mode = locals().get("resume_mode")
+            ok, score = self.voice_ok(source, audio)
+            if not ok:
+                log(f"ignored (voice mismatch {score}): {text!r}")
+                return {"ok": False, "mode": self.mode, "handled": False, "error": "voice not recognised"}
+
+            t0 = time.time()
+            ctx = mac_context()
+            app_only, words = split_app(rest, ctx.get("running_apps", []))
+            arm = app_only if app_only and not words.strip() else None  # "Jadoo, Paradev" + pause
+            actions, how = fast_plan(rest, ctx), "fast"
+            if actions is None:
+                how = "claude"
+                app, action_words = split_app(rest, ctx.get("running_apps", []))
+                claude_text = f"App: {app}. Action: {action_words}" if app else rest
+                try:
+                    actions = self.planner.plan(claude_text, ctx)
+                except PlannerError as e:
+                    log(f"planner error for {rest!r}: {e}")
+                    say("Sorry, I couldn't think")
+                    return {"ok": False, "mode": self.mode, "handled": True, "error": str(e)}
+            if not actions and resume_mode:
+                self.mode, self.draft_only = resume_mode
+                log(f"{rest!r} meant nothing; staying in {self.mode} mode")
+                return {"ok": True, "mode": self.mode, "handled": False}
+            # Speak only when there is nothing else to show: a question, a refusal, or an error.
+            # A successful action is its own confirmation (and spoken replies get picked up by the mic).
+            if any(a["action"] != "say" for a in actions):
+                actions = [a for a in actions if a["action"] != "say"]
+            results = []
+            front = ctx.get("frontmost_app", "")
+            for i, a in enumerate(actions):
+                # A bare "send" IS the confirmation; anything else irreversible gets asked first.
+                risky = None if re.sub(r"[^a-z ]", "", rest.lower()).strip() in SEND_WORDS else plan_risk(a, front)
+                if risky:  # stop before an irreversible step; the rest runs after "confirm"
+                    self.pending = actions[i:]
+                    self.mode = "confirming"
+                    self.confirm_since = time.time()
+                    say(f"About to {risky}. Confirm?")
+                    log(f"waiting for confirmation: {risky}")
+                    break
+                try:
+                    results.append(run_action(a))
+                    if a["action"] == "agent_task":
+                        self.mode = "agent"
+                        self.agent.start(a.get("task") or rest, ctx.get("front") or {"app": ctx.get("frontmost_app")})
+                        continue
+                    if a["action"] in ("start_typing", "slack_message"):  # slack: the draft waits for "send"
+                        self.mode = "typing"
+                        self.last_typing = time.time()
+                        self.draft_only = a["action"] == "slack_message"
+                        self.typing_proc = process_name(a.get("app") or ("Slack" if self.draft_only else "Paradev"))
+                except Exception as e:
+                    results.append(f"ERROR {a['action']}: {e}")
+                    app = a.get("app")
+                    if "permission" in str(e).lower():
+                        say("I need permission to control your Mac")
+                    else:
+                        say(f"{app} didn't open" if app and "no window" in str(e) else "Something went wrong")
+                    break
+            log(f"{rest!r} -> {json.dumps(actions)} via {how} in {time.time() - t0:.1f}s; results={results}; voice={score}")
+            out = {"ok": True, "mode": self.mode, "handled": True, "results": results,
+                   "seconds": round(time.time() - t0, 1)}
+            if arm and self.mode != "typing":
+                out["arm"] = arm
+            return out
+
+
+def serve() -> None:
+    tok = token()
+    brain = Brain()
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code: int, body: dict) -> None:
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authorised(self) -> bool:
+            return secrets.compare_digest(self.headers.get("X-Jadoo-Token", ""), tok)
+
+        def do_GET(self):
+            if self.path == "/health" and self._authorised():
+                return self._send(200, {"ok": True, "mode": brain.mode})
+            self._send(404, {"ok": False})
+
+        def do_POST(self):
+            if not self._authorised():
+                return self._send(403, {"ok": False})
+            if self.path == "/enroll":
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+                return self._send(200, brain.enroll(str(body.get("action", "status")), int(body.get("count", 10))))
+            if self.path != "/utterance":
+                return self._send(404, {"ok": False})
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+                text = str(body.get("text", ""))[:2000]
+                source = "voice" if body.get("source") == "voice" else "text"
+                self._send(200, brain.handle(text, source, body.get("audio")))
+            except Exception as e:
+                log(f"error: {e}")
+                self._send(500, {"ok": False, "error": str(e)})
+
+        def log_message(self, *args):  # quiet default access log
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    log(f"brain listening on 127.0.0.1:{PORT}")
+    try:
+        server.serve_forever()
+    finally:
+        brain.planner.close()
+
+
+if __name__ == "__main__":
+    sys.exit(serve())

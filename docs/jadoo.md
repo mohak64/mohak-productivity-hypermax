@@ -1,0 +1,88 @@
+# Jadoo — "Hey Jadoo" voice control for the Mac
+
+Say **"Jadoo, …"** and your Mac does it: open and arrange apps, type into the app you name, draft Slack messages, or hand anything else to a screen agent that can see and operate any app. It obeys only your voice once you've enrolled it, and asks before doing anything irreversible.
+
+Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
+
+## What you can say
+
+| Say | What happens | Tier |
+|---|---|---|
+| "Jadoo, Chrome" / "Jadoo, Chrome, monitor" / "…, laptop" | open / move the app's window (maximized above the Dock) | 0 |
+| "Jadoo, Slack, full screen" / "…, maximize" / "…, close" / "…, hide" | resize / quit / hide | 0 |
+| "Jadoo, Paradev, type" (or just "Jadoo, type") | clicks into Paradev's agent prompt; everything you say is typed | 0 |
+| while typing: "send" · "clear" · "stop" | Enter · empty the box · leave typing mode | 0 |
+| "Jadoo, Slack, Jane, can you review my PR" / "Jadoo, tell Jane that …" | opens the DM by Slack ID and types a **draft**; "send" sends it | 0 |
+| "Jadoo, Paradev, open settings" | anything else for a named app goes to Claude | 1 |
+| "Jadoo, open the second result" / "reply to the last message saying …" | the screen agent reads the window and does it | 2 |
+| "Jadoo, stop" | stops the agent / typing / whatever is running | — |
+| when asked "… Confirm?": "confirm" / "no" | run / cancel the irreversible step | — |
+
+"Jadoo" works anywhere in a sentence (what follows the last "Jadoo" is the command) and alone ("Jadoo" … pause … "Chrome, monitor"). Talking *about* Jadoo is ignored: Claude returns no action and it stays silent.
+
+Menu bar: 🎙 listening · ⌨️ typing · 🤖 agent working · ❓ waiting for "confirm" · ⏺ recording your voice · ⏸ paused.
+
+## How it works
+
+```
+mic ─► Jadoo.app (Swift, menu bar)                       brain (Python, started and supervised by Jadoo.app)
+       Apple on-device speech recognition                 127.0.0.1:47823, token in ~/.jadoo/token
+       cuts speech into phrases, keeps each   ── HTTP ─►  1. voice lock: is this the owner? (SpeechBrain ECAPA)
+       phrase's audio (temp WAV) and sends                2. mode: command / typing / agent / confirming / enrolling
+       only phrases with "Jadoo" (or all, in              3. tier 0 fastpath.py  – regex + contacts, ~0 s
+       typing/confirm/enroll mode)                        4. tier 1 planner.py   – warm `claude -p`, fixed actions, ~1.5 s
+                                                          5. tier 2 agent.py     – `claude -p` + cua-driver MCP, 5–60 s
+                                                             guard.py (PreToolUse hook) blocks irreversible steps
+                                                          actions.py executes (osascript / System Events, window-tools.js)
+```
+
+| File | Role |
+|---|---|
+| `jadoo/listener/main.swift` | menu-bar app: speech → phrases, wake-word pre-filter, audio WAVs, supervises the brain, polls its mode |
+| `jadoo/brain/server.py` | the brain: modes, voice check, typing / Slack-draft / confirm logic, echo suppression |
+| `jadoo/brain/fastpath.py` | tier 0: "<app>, <action>" grammar, app aliases (speech mishearings), Slack patterns |
+| `jadoo/brain/planner.py` | tier 1: persistent `claude -p --input-format stream-json`, JSON-schema action plans |
+| `jadoo/brain/agent.py` | tier 2: Claude Code session with only the safe cua-driver tools |
+| `jadoo/brain/guard.py` | PreToolUse hook + shared rules: what counts as irreversible |
+| `jadoo/brain/actions.py` | the whitelisted actions (open, move, type, menu, keys, Slack draft, …) |
+| `jadoo/brain/contacts.py` | `~/.jadoo/contacts.json` lookup (fuzzy, spoken aliases) |
+| `jadoo/brain/voice_lock.py` | enrollment, calibration, verification |
+| `setup/install-jadoo.sh` | venv + deps, builds Jadoo.app, LaunchAgent (starts at login) |
+
+Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voiceprint, model cache and the cached path to Paradev's prompt box.
+
+## Why it's built this way (what was tried and what broke)
+
+1. **Claude Code CLI, not the API.** No API key is needed: `claude -p` runs on the owner's Claude Code login. A fresh `claude -p` takes ~6 s, a *warm* one (`--input-format stream-json`, one process kept alive) ~1.5 s — and it remembers recent commands, so "move it back" works. `--tools ""` + `--json-schema` means tier 1 can only *choose* actions, never run anything itself.
+2. **Tier 0 exists because voice needs speed.** Even warm Claude is 1.5 s; "open Chrome" via regex is 0.7 s end to end. The grammar "<app>, <action>" (Mohak's request) makes this reliable.
+3. **Spoken replies were removed for success.** Jadoo's own "Moved Chrome to the laptop" was picked up by the mic as a new command. Now: a "pop" when it hears "Jadoo", silence on success, speech only to ask or report failure — plus `is_echo()` drops anything matching what Jadoo just said.
+4. **Window actions name the app's process** (`window-tools.js --process`). "Open Cursor in the monitor" once moved Paradev, because Cursor hadn't opened and the script moved the front window. Jadoo also waits (≤15 s) for a just-launched app to have a window.
+5. **Wake word anywhere**, after Mohak said "Jadoo" mid-sentence and it got typed instead of obeyed. Pause after "Jadoo" arms it for 6 s.
+6. **Typing mode is fenced in**: it ends when you switch apps, after 2 min of silence, or on "send"/"stop"; Slack drafts accept only send/clear/stop so a side conversation is never typed into a colleague's DM. Bare "send"/"enter" works without "Jadoo" (people just say "send").
+7. **Irreversible = confirm, in every tier.** The agent has `guard.py` as a Claude Code PreToolUse hook (it looks up the clicked element's label in the agent's own transcript); tiers 0/1 run the same rules (`plan_risk`). One confirmation token = one irreversible step. A first version let a tier-1 menu "Delete" through — that's why the check now lives in the brain too.
+8. **The brain is a child of Jadoo.app**, so there is one app to start at login. macOS still checks Accessibility for the **Python** binary that runs `osascript` — enable "Python" in System Settings > Privacy & Security > Accessibility. Jadoo.app is signed with the machine's Apple Development identity when there is one, so rebuilds keep their permissions (ad-hoc signing made every rebuild a "new app").
+9. **Dictation must be on** (System Settings > Keyboard): on-device recognition fails with "Siri and Dictation are disabled" otherwise.
+10. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
+
+## Permissions
+
+Jadoo: Microphone, Speech Recognition, Accessibility. Python (the brain): Accessibility, Automation → System Events. cua-driver (agent): Accessibility, Screen Recording. Dictation on.
+
+## Testing
+
+```bash
+jadoo/bin/jadoo "chrome monitor"                     # through the running brain, as if spoken
+jadoo/bin/jadoo --dry-run "open paradev settings"    # plan only
+curl -s -X POST -H "X-Jadoo-Token: $(cat ~/.jadoo/token)" -d '{"text":"Jadoo, TextEdit, type","source":"voice"}' \
+     http://127.0.0.1:47823/utterance                # exactly what the listener sends
+tail -f ~/.jadoo/jadoo.log ~/.jadoo/listener.log
+```
+
+Test anything that sends or deletes in your **own** Slack DM or a scratch TextEdit document, and read the result back from the app (`cua-driver call get_window_state … query`), not from Jadoo's log. Guard unit tests: feed `guard.py` JSON tool calls on stdin (exit 2 = blocked).
+
+## Limits
+
+- Voice lock is a convenience lock against people nearby, not high security (a recording of your voice passes).
+- Speech is English (India) on-device; change `Locale(identifier:)` in `main.swift` for another accent.
+- The agent costs Claude Code usage and takes 5–60 s; simple commands never reach it.
+- One external monitor; "monitor" = first non-built-in display.
