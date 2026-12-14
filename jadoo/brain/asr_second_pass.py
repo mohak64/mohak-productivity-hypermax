@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from asr_hybrid import choose
+from asr_hybrid import choose, is_hinglish
 
 REPO_ID = "mlx-community/whisper-large-v3-turbo"
 DIR = Path.home() / ".jadoo" / "asr"
@@ -28,6 +28,7 @@ class SecondPass:
         self.ready = threading.Event()
         self.enabled = os.environ.get("JADOO_ASR", "hybrid") != "apple"
         self.pool = cf.ThreadPoolExecutor(max_workers=1)  # MLX: one transcription at a time
+        self.busy = threading.Event()  # a slow job still running: don't queue the next phrase behind it
         if self.enabled:
             self.pool.submit(self._warm)
 
@@ -58,6 +59,13 @@ class SecondPass:
         return " ".join(p for p in parts if p)[:600]
 
     def _transcribe(self, wav: str) -> str:
+        self.busy.set()
+        try:
+            return self._run(wav)
+        finally:
+            self.busy.clear()
+
+    def _run(self, wav: str) -> str:
         import mlx_whisper
         import soundfile as sf
         import torch
@@ -70,7 +78,11 @@ class SecondPass:
 
     def refine(self, apple_text: str, wav: str | None, record: bool = True) -> str:
         """The better text for this phrase, or Apple's when Whisper is off, not ready, slow or fails."""
-        if not (self.enabled and self.ready.is_set() and wav and Path(wav).exists()):
+        if not (self.enabled and self.ready.is_set() and wav and Path(wav).exists()) or self.busy.is_set():
+            return apple_text
+        if is_hinglish(apple_text, ""):
+            # Whisper on Hindi audio grinds to the 1.5 s limit and loses anyway (14 Dec benchmark):
+            # Apple already said it's Hinglish, so keep its text without the wait
             return apple_text
         t0 = time.time()
         try:
