@@ -29,6 +29,24 @@ func log(_ s: String) {
     else { try? line.data(using: .utf8)!.write(to: f) }
 }
 
+// Like Siri: when "Jadoo" is heard, turn the Mac's volume down so music or a video doesn't drown
+// out the rest of the command; put it back the moment the phrase ends (before the command runs).
+final class Ducker {
+    private var saved: Int?
+    private func run(_ s: String) -> NSAppleEventDescriptor? { NSAppleScript(source: s)?.executeAndReturnError(nil) }
+    func duck() {
+        guard saved == nil, let v = run("output volume of (get volume settings)")?.int32Value, v > 15 else { return }
+        saved = Int(v)
+        _ = run("set volume output volume \(max(5, Int(v) / 5))")
+    }
+    func restore() {
+        guard let v = saved else { return }
+        saved = nil
+        _ = run("set volume output volume \(v)")
+    }
+}
+let ducker = Ducker()
+
 final class Listener: NSObject {
     private let engine = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-IN")) ?? SFSpeechRecognizer()!
@@ -113,7 +131,7 @@ final class Listener: NSObject {
                     if !self.chimed, self.mode == "command",
                        wakeHint.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
                         self.chimed = true
-                        DispatchQueue.main.async { NSSound(named: "Pop")?.play() }
+                        DispatchQueue.main.async { NSSound(named: "Pop")?.play(); ducker.duck() }
                     }
                     if r.isFinal { self.finish() }
                 } else if let e = error {
@@ -139,6 +157,7 @@ final class Listener: NSObject {
     }
 
     private func finish() {
+        DispatchQueue.main.async { ducker.restore() }
         let text = transcript.trimmingCharacters(in: .whitespaces)
         let audio = buffers
         newTask()

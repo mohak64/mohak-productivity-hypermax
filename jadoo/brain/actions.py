@@ -277,6 +277,31 @@ def say(text: str) -> str:
 
 # ---------------------------------------------------------------- dispatch
 
+def media(command: str, app: str | None = None) -> str:
+    """Play/pause/next/previous on Spotify or Apple Music (whichever is running, or the one named),
+    and system volume. Instant, no AI."""
+    if command in ("volume_up", "volume_down", "mute", "unmute"):
+        script = {"volume_up": "set volume output volume ((output volume of (get volume settings)) + 15)",
+                  "volume_down": "set volume output volume ((output volume of (get volume settings)) - 15)",
+                  "mute": "set volume with output muted", "unmute": "set volume without output muted"}[command]
+        _osascript(script)
+        return command.replace("_", " ")
+    players = [app] if app in ("Spotify", "Music") else ["Spotify", "Music"]
+    running = _osascript('tell application "System Events" to get name of every process whose background only is false')
+    for player in players:
+        if player in running.split(", "):
+            verb = {"pause": "pause", "play": "play", "toggle": "playpause", "next": "next track",
+                    "previous": "previous track"}[command]
+            _osascript(f'tell application "{player}" to {verb}')
+            return f"{player}: {verb}"
+    if command == "play" and players:
+        subprocess.run(["open", "-a", players[0]], timeout=20)
+        time.sleep(2)
+        _osascript(f'tell application "{players[0]}" to play')
+        return f"{players[0]}: play"
+    raise RuntimeError("no music app running")
+
+
 def agent_task(task: str = "") -> str:
     return "agent started"  # the brain starts the agent itself (it runs in the background)
 
@@ -286,6 +311,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
+    "media": media,
 }
 
 

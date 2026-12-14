@@ -111,10 +111,37 @@ def slack_plan(command: str) -> list[dict] | None:
     return None
 
 
+MEDIA = [  # (pattern, command): whole phrase after "Jadoo" (and after an optional "Spotify,"/"music,")
+    (r"(?:stop|pause|halt)(?: (?:the |this )?(?:music|song|songs|playback|spotify|track|it))?", "pause"),
+    (r"(?:play|resume|continue|start)(?: (?:the |some )?(?:music|song|songs|playback|spotify|it))?", "play"),
+    (r"(?:next|skip)(?: (?:the )?(?:song|track|one))?|play (?:the )?next(?: song| track)?", "next"),
+    (r"(?:previous|last|go back)(?: (?:the )?(?:song|track|one))?|play (?:the )?previous(?: song| track)?", "previous"),
+    (r"(?:volume up|louder|increase (?:the )?volume|turn (?:it )?up)", "volume_up"),
+    (r"(?:volume down|quieter|softer|lower (?:the )?volume|decrease (?:the )?volume|turn (?:it )?down)", "volume_down"),
+    (r"mute(?: it| the (?:sound|music|volume))?", "mute"),
+    (r"unmute(?: it)?", "unmute"),
+]
+
+
+def media_plan(c: str) -> list[dict] | None:
+    app = None
+    m = re.match(r"(spotify|music|apple music)[,\s]+(.+)", c)
+    if m:
+        app, c = ("Spotify" if m.group(1) == "spotify" else "Music"), m.group(2)
+    for pattern, command in MEDIA:
+        if re.fullmatch(pattern, c):
+            return [{"action": "media", "command": command, **({"app": app} if app else {})}]
+    return None
+
+
 def fast_plan(command: str, context: dict) -> list[dict] | None:
     c = command.lower().strip(" .,!?")
     c = re.sub(r"[,\s]+please$", "", re.sub(r"^please[,\s]+", "", c))
     running = context.get("running_apps", [])
+
+    planned = media_plan(c)
+    if planned:
+        return planned
 
     # Main grammar: "<app>, <action>"
     app, rest = split_app(command, running)

@@ -14,7 +14,7 @@ import subprocess
 import time
 
 ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size", "menu_click",
-                "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task"]
+                "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task", "media"]
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -35,6 +35,8 @@ ACTION_SCHEMA = {
                     "url": {"type": "string"},
                     "to": {"type": "string"},
                     "task": {"type": "string"},
+                    "command": {"type": "string", "enum": ["play", "pause", "toggle", "next", "previous",
+                                                           "volume_up", "volume_down", "mute", "unmute"]},
                 },
                 "required": ["action"],
                 "additionalProperties": False,
@@ -75,6 +77,9 @@ Actions (use exact app names from running_apps when the app is running; otherwis
   it: "open the second result", "reply to the last message saying …", "click Approve", "in Jira move
   AS-123 to done", "scroll down", "what does this error say". "task" = the request in clear words,
   naming the app if known. Do not combine it with other actions.
+- media {command, app?}: music/volume control: play, pause, next, previous, volume_up, volume_down,
+  mute, unmute; app = "Spotify" or "Music" if named. Use for "stop the music", "skip this song",
+  "louder" etc. (to play a specific song, use agent_task instead).
 - open_url {url}: open a website; use a Google search URL for "search for X".
 - say {text}: speak a very short question or refusal (max ~8 words). Do NOT use it to confirm
   successful actions; the action itself is the confirmation.

@@ -15,7 +15,8 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 | "Jadoo, Slack, Jane, can you review my PR" / "Jadoo, tell Jane that …" | opens the DM by Slack ID and types a **draft**; "send" sends it | 0 |
 | "Jadoo, Paradev, open settings" | anything else for a named app goes to Claude | 1 |
 | "Jadoo, open the second result" / "reply to the last message saying …" | the screen agent reads the window and does it | 2 |
-| "Jadoo, stop" | stops the agent / typing / whatever is running | — |
+| "Jadoo, stop the music" / "pause" / "play" / "next" / "previous" / "louder" / "quieter" / "mute" | Spotify or Apple Music (whichever runs, or "Jadoo, Spotify, pause") and system volume, instantly | 0 |
+| "Jadoo, stop" | stops the agent / typing if one is running; otherwise pauses the music | — |
 | when asked "… Confirm?": "confirm" / "no" | run / cancel the irreversible step | — |
 
 **Context:** every command that reaches Claude (tier 1 or the agent) comes with (a) a compact snapshot of the screen — front app, window title, browser tab title + URL, main visible controls/text (~0.5 s, no screenshot) — and (b) a rolling **10-minute memory** of what was said and done in every tier (`~/.jadoo/recent.json`, survives restarts). So "search this on YouTube", "now do the same for platinum", "go back to the page before", "send that to Ritesh too" work. Agent tasks within 10 minutes continue the same Claude session.
@@ -67,7 +68,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 10. **Context was missing**: each "Jadoo …" started nearly from scratch (only the tier-1 process remembered, until it restarted; fast-path and agent steps were invisible). Fix: the shared 10-minute memory + screen snapshot above. Measured: the planner is *faster* with them (~1.2 s, answers directly) than without (it had to escalate "search this on YouTube" to the slow agent).
 11. **Electron apps hide their content** from accessibility clients until asked: Jadoo.app sets `AXManualAccessibility` on every app as it comes to the front. CEF apps (Spotify) still expose almost nothing — the snapshot then has only the window title, and the agent uses screenshots.
 12. **Dictation that mentions "Jadoo"** used to be dropped (treated as a command that meant nothing); now it's typed.
-13. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
+13. **Music drowned out commands**: with a song playing, "stop the music" was transcribed mixed with lyrics. Like Siri, Jadoo now ducks the volume to ~1/5 the moment it hears "Jadoo" and restores it when the phrase ends (before the command runs, so "louder" still works); media commands are tier 0 (~0.8 s). Spotify Free ignores play/skip while an ad plays.
+14. **Granola can't type into other apps** (it only transcribes meetings), so typing uses Apple speech + paste.
 
 ## Permissions
 
