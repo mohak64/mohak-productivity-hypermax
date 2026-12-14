@@ -189,7 +189,10 @@ struct IslandView: View {
                     Text(m.text.isEmpty ? (m.state == "listening" ? "I'm listening…" : "…") : m.text)
                         .font(.system(size: 14, weight: .medium, design: .rounded))
                         .foregroundStyle(.white)
-                        .lineLimit(2)
+                        // a sentence to read aloud (asr recording) must be shown whole: on 14 Dec long
+                        // sentences were cut at the line's edge and read only up to there
+                        .lineLimit(m.state == "enrolling" ? 5 : 2)
+                        .fixedSize(horizontal: false, vertical: m.state == "enrolling")
                         .contentTransition(.opacity)
                 }
                 Spacer(minLength: 4)

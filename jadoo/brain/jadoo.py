@@ -53,14 +53,21 @@ def enroll(argv: list[str]) -> int:
 
 def asr(argv: list[str]) -> int:
     """jadoo asr record       read the private test sentences aloud (resumes where you stopped)
+       jadoo asr record s13 s20-s29   re-record only these
        jadoo asr redo-all     record every sentence again
        jadoo asr status | stop
     While recording, the sentence to read is shown here and on the island; say "redo" to read the
     previous one again, "skip" to skip one, "stop recording" to stop. Nothing you read is executed."""
     action = {"record": "start", "redo-all": "redo_all"}.get(argv[0] if argv else "status", argv[0] if argv else "status")
+    ids = []
+    for a in argv[1:]:  # "s20-s29" ranges
+        m = __import__("re").fullmatch(r"s?(\d+)(?:-s?(\d+))?", a)
+        if m:
+            ids += [f"s{n:02d}" for n in range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1)]
 
     def call(a: str) -> dict:
-        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/asr", method="POST", data=json.dumps({"action": a}).encode(),
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/asr", method="POST",
+                                     data=json.dumps({"action": a, "ids": ids or None}).encode(),
                                      headers={"Content-Type": "application/json", "X-Jadoo-Token": token()})
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.loads(r.read())
@@ -74,7 +81,7 @@ def asr(argv: list[str]) -> int:
         while st.get("mode") == "asr":
             if st.get("text") != shown:
                 shown = st.get("text")
-                print(f"  [{st['n']:>2}/{st['total']}]  {shown}", flush=True)
+                print(f"  [{st['n']:>2}/{st['total']}] {st.get('id') or ''}  {shown}", flush=True)
             time.sleep(0.4)
             st = call("status")
         print(f"\nDone: {st.get('recorded', 0)} recordings in ~/.jadoo/asr/corpus")

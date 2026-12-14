@@ -312,10 +312,10 @@ class Brain:
         self.owner_seen = time.time()
         return None
 
-    def asr_record(self, action: str) -> dict:
+    def asr_record(self, action: str, ids: list[str] | None = None) -> dict:
         with self.lock:
             if action in ("start", "redo_all"):
-                st = self.asr.start(redo_all=action == "redo_all")
+                st = self.asr.start(redo_all=action == "redo_all", ids=ids)
                 if st["text"]:
                     self.mode = "asr"
                     log(f"asr recording started at {st['n']}/{st['total']}")
@@ -463,7 +463,7 @@ class Brain:
                         self.mode = "command"
                     elif audio and Path(audio).exists():
                         self.asr.save(audio, text)
-                        log(f"asr: recorded {self.asr.i}/{len(self.asr.items)}")
+                        log(f"asr: recorded {self.asr.pos}/{len(self.asr.queue)}")
                     if self.asr.current() is None:
                         self.mode = "command"
                         log("asr recording finished")
@@ -917,7 +917,7 @@ def serve() -> None:
                           if brain.draft_only else f"Typing into {app}… say send when done"}
                 elif brain.mode == "asr":
                     cur = brain.asr.current()
-                    st = {"state": "enrolling", "text": f"Read {brain.asr.i + 1}/{len(brain.asr.items)}: {cur['text']}"
+                    st = {"state": "enrolling", "text": f"Read {brain.asr.pos + 1}/{len(brain.asr.queue)}: {cur['text']}"
                           if cur else "Done"}
                 elif brain.mode == "enrolling":
                     st = {"state": "enrolling", "text": "Recording your voice"}
@@ -933,7 +933,7 @@ def serve() -> None:
                 return self._send(403, {"ok": False})
             if self.path == "/asr":
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
-                return self._send(200, brain.asr_record(str(body.get("action", "status"))))
+                return self._send(200, brain.asr_record(str(body.get("action", "status")), body.get("ids")))
             if self.path == "/enroll":
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
                 return self._send(200, brain.enroll(str(body.get("action", "status")), int(body.get("count", 10))))
