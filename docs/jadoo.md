@@ -85,6 +85,8 @@ Jadoo: Microphone, Speech Recognition, Accessibility. Python (the brain): Access
 
 ## Testing
 
+`./setup/test-jadoo.sh` — unit tests for wake word, fast path (every phrasing), contacts, guard (both transcript escapings), tier-1 confirmation rules, echo filter, learned shortcuts and routines. No GUI, private state redirected to a temp folder. Run before every commit; add a case for every bug fixed.
+
 ```bash
 jadoo/bin/jadoo "chrome monitor"                     # through the running brain, as if spoken
 jadoo/bin/jadoo --dry-run "open paradev settings"    # plan only

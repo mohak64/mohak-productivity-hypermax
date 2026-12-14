@@ -1,0 +1,213 @@
+"""Jadoo unit tests: everything that decides WHAT Jadoo does, without touching the Mac.
+
+    jadoo/.venv/bin/python -m unittest discover -s jadoo/tests -v
+
+Private state (~/.jadoo contacts, learned shortcuts, routines) is redirected to a temp folder.
+Real GUI behaviour is tested by hand per skills/jadoo-extend (own Slack DM, scratch TextEdit).
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "brain"))
+
+import contacts  # noqa: E402
+import fastpath  # noqa: E402
+import guard  # noqa: E402
+import learned  # noqa: E402
+import routines  # noqa: E402
+import server  # noqa: E402
+
+TMP = Path(tempfile.mkdtemp(prefix="jadoo-tests-"))
+contacts.FILE = TMP / "contacts.json"
+learned.FILE = TMP / "learned.json"
+routines.FILE = TMP / "routines.json"
+contacts.FILE.write_text(json.dumps({"slack_team": "T000", "contacts": [
+    {"name": "Hrutvik Jagtap", "slack": "U001", "say": ["rutvik", "hrutvik", "ritwik"]},
+    {"name": "Dhwaj Singhal", "slack": "U002", "say": ["dhwaj"]},
+    {"name": "Me (my own DM)", "slack": "U003", "say": ["me", "myself"]},
+    {"name": "#gold_backend_devs", "slack": "C001", "channel": True, "say": ["gold backend dev", "gold backend"]},
+]}))
+RUNNING = ["Google Chrome", "Superset", "Slack", "Spotify", "Terminal", "Cursor"]
+
+
+def plan(text):
+    return fastpath.fast_plan(text, {"running_apps": RUNNING})
+
+
+def brief(actions):
+    return [(a["action"], a.get("app") or a.get("to") or a.get("command"), a.get("target") or a.get("mode") or a.get("text"))
+            for a in actions] if actions else actions
+
+
+class WakeWord(unittest.TestCase):
+    def test_variants(self):
+        for said, rest in [("Hey Jadoo, open settings", "open settings"), ("Jadu open chrome", "open chrome"),
+                           ("Jaadu start typing", "start typing"), ("Jadooo open chrome", "open chrome"),
+                           ("hey ja do move slack", "move slack"), ("judo send", "send"),
+                           ("Something like Jaadu Jaadu open by", "open by"), ("Jadoo.", "")]:
+            self.assertEqual(server.strip_wake(said), (True, rest), said)
+
+    def test_not_woken(self):
+        for said in ("hello how are you", "Jada open", "the judge said"):
+            self.assertFalse(server.strip_wake(said)[0], said)
+
+    def test_stop(self):
+        self.assertTrue(server.woke_stop("Jadoo stop"))
+        self.assertFalse(server.woke_stop("stop"))
+        self.assertFalse(server.woke_stop("Jadoo stop the music please and then open chrome"))
+
+
+class FastPath(unittest.TestCase):
+    def test_app_first_grammar(self):
+        self.assertEqual(brief(plan("Paradise, type")), [("start_typing", "Paradev", None)])
+        self.assertEqual(brief(plan("chrome monitor")), [("open_app", "Google Chrome", None),
+                                                        ("move_window", "Google Chrome", "monitor")])
+        self.assertEqual(brief(plan("Slack full screen")), [("window_size", "Slack", "full_screen")])
+        self.assertEqual(brief(plan("Slack close")), [("quit_app", "Slack", None)])
+        self.assertIsNone(plan("Paradev, open settings"))  # goes to Claude with the app identified
+
+    def test_typing_defaults_to_paradev(self):
+        for said in ("type", "start typing", "I want to give a prompt", "type in paradev please"):
+            self.assertEqual(brief(plan(said)), [("start_typing", "Paradev", None)], said)
+
+    def test_app_mishearings(self):
+        self.assertEqual(brief(plan("bring para to laptop")), [("move_window", "Paradev", "laptop")])
+        self.assertEqual(brief(plan("open kar in the monitor")), [("open_app", "Cursor", None),
+                                                                ("move_window", "Cursor", "monitor")])
+
+    def test_slack(self):
+        self.assertEqual(brief(plan("Slack, Rutvik, can you check the UAE orders")),
+                         [("slack_message", "Hrutvik Jagtap", "can you check the UAE orders")])
+        self.assertEqual(brief(plan("tell gold backend dev that I am deploying V42 now")),
+                         [("slack_message", "#gold_backend_devs", "I am deploying V42 now")])
+        self.assertEqual(brief(plan("message ritwik are you free")), [("slack_message", "Hrutvik Jagtap", "are you free")])
+        self.assertIsNone(plan("message Ramesh hello"))  # unknown person -> Claude says so
+
+    def test_media(self):
+        self.assertEqual(brief(plan("stop the music")), [("media", "pause", None)])
+        self.assertEqual(brief(plan("Spotify, pause")), [("media", "Spotify", None)])
+        self.assertEqual(brief(plan("skip")), [("media", "next", None)])
+        self.assertIsNone(plan("play roots on spotify"))  # a specific song -> agent
+
+    def test_arrange(self):
+        self.assertEqual(brief(plan("paradev on the monitor, slack and chrome on the laptop")), [
+            ("open_app", "Paradev", None), ("move_window", "Paradev", "monitor"),
+            ("open_app", "Slack", None), ("move_window", "Slack", "laptop"), ("window_size", "Slack", "left"),
+            ("open_app", "Google Chrome", None), ("move_window", "Google Chrome", "laptop"),
+            ("window_size", "Google Chrome", "right")])
+        self.assertEqual(brief(plan("spotify on the left, chrome on the right")), [
+            ("open_app", "Spotify", None), ("window_size", "Spotify", "left"),
+            ("open_app", "Google Chrome", None), ("window_size", "Google Chrome", "right")])
+        self.assertIsNone(plan("spotify on the left, ramesh on the right"))
+
+
+class Guard(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        inner = json.dumps({"snapshot_id": "s0000009f", "tree_markdown":
+                            '- [12] AXButton "Send now" [actions=[press]]\n- [13] AXButton "Bold"\n- [14] AXLink "Search results"'})
+        browser = json.dumps({"page": '- button "Delete repository" [ref=e42]\n- link "Docs" [ref=e43]'})
+        cls.transcripts = []
+        for esc in (1, 2):
+            body = [inner, browser] if esc == 1 else [json.dumps(inner), json.dumps(browser)]
+            f = TMP / f"t{esc}.jsonl"
+            f.write_text(json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "content": [{"type": "text", "text": b}]} for b in body]}}) + "\n")
+            cls.transcripts.append(str(f))
+
+    def risk(self, tool, args, app=""):
+        with mock.patch.object(guard, "app_of", return_value=app):
+            return [guard.risk(tool, dict(args, pid=1), t) for t in self.transcripts]
+
+    def test_blocks(self):
+        for tool, args, app in [("press_key", {"key": "return"}, "Slack"), ("hotkey", {"keys": ["cmd", "return"]}, "Google Chrome"),
+                                ("click", {"element_token": "s0000009f:12"}, ""), ("browser_click", {"ref": "e42"}, ""),
+                                ("type_text", {"text": "a\nb"}, "Slack"), ("invoke_menu", {"path": ["Edit", "Delete"]}, "TextEdit"),
+                                ("run_steps", {"steps": [{"tool": "press_key", "args": {"key": "return"}}]}, "Slack")]:
+            self.assertTrue(all(self.risk(tool, args, app)), f"{tool} {args} {app}")
+
+    def test_allows(self):
+        for tool, args, app in [("press_key", {"key": "return"}, "Google Chrome"), ("click", {"element_token": "s0000009f:13"}, ""),
+                                ("click", {"element_token": "s0000009f:14"}, ""), ("browser_click", {"ref": "e43"}, ""),
+                                ("type_text", {"text": "hi there"}, "Slack"), ("invoke_menu", {"path": ["Edit", "Select All"]}, "TextEdit")]:
+            self.assertFalse(any(self.risk(tool, args, app)), f"{tool} {args} {app}")
+
+    def test_tier1_rules(self):
+        self.assertTrue(server.plan_risk({"action": "menu_click", "path": ["Edit", "Delete"]}, "TextEdit"))
+        self.assertTrue(server.plan_risk({"action": "press_keys", "keys": "return", "app": "Slack"}, ""))
+        self.assertFalse(server.plan_risk({"action": "press_keys", "keys": "return", "app": "Google Chrome"}, ""))
+        self.assertFalse(server.plan_risk({"action": "open_app", "app": "Slack"}, ""))
+
+
+class Echo(unittest.TestCase):
+    def test_echo(self):
+        with mock.patch.dict(server.LAST_SAID, {"text": "Saved, say gold research", "at": time.time()}):
+            self.assertFalse(server.Brain.is_echo(None, "Jadoo gold research"))  # the owner, not an echo
+            self.assertTrue(server.Brain.is_echo(None, "Saved say gold research"))
+        with mock.patch.dict(server.LAST_SAID, {"text": "Google Chrome didn't open", "at": time.time()}):
+            self.assertTrue(server.Brain.is_echo(None, "Jadoo Google Chrome didn't open"))
+
+
+class Learned(unittest.TestCase):
+    def setUp(self):
+        learned.FILE.unlink(missing_ok=True)
+
+    def test_learnable(self):
+        self.assertTrue(learned.learnable("open paradev settings", [{"action": "menu_click"}]))
+        self.assertFalse(learned.learnable("search this on youtube", [{"action": "open_url"}]))
+        self.assertFalse(learned.learnable("message rutvik hi", [{"action": "slack_message"}]))
+
+    def test_replay_and_forget(self):
+        learned.remember("open the Wikipedia page for gold", [{"action": "open_url", "url": "u"}])
+        self.assertEqual(learned.lookup("please open the wikipedia page for gold")[1], [{"action": "open_url", "url": "u"}])
+        self.assertTrue(learned.forget("open the wikipedia page for gold"))
+        self.assertIsNone(learned.lookup("open the wikipedia page for gold"))
+        self.assertFalse(learned.learnable("open the wikipedia page for gold", [{"action": "open_url"}]))
+        learned.remember("open the wikipedia page for gold", [{"action": "open_url"}], named=True)  # taught again
+        self.assertIsNotNone(learned.lookup("open the wikipedia page for gold"))
+
+    def test_teach_patterns(self):
+        m = learned.TEACH.fullmatch("when I say focus mode, close Slack and open Paradev on the monitor")
+        self.assertEqual((m.group(1), m.group(2)), ("focus mode", "close Slack and open Paradev on the monitor"))
+        self.assertTrue(learned.LIST.fullmatch("what shortcuts do you know"))
+
+
+class Routines(unittest.TestCase):
+    def setUp(self):
+        routines.FILE.unlink(missing_ok=True)
+
+    def test_parse(self):
+        r = routines.parse("every weekday at 9, open Slack and Paradev on the monitor")
+        self.assertEqual((r["days"], r["time"], r["command"]), ([0, 1, 2, 3, 4], "09:00", "open Slack and Paradev on the monitor"))
+        self.assertEqual(routines.parse("every day at 6:30 pm, pause the music")["time"], "18:30")
+        self.assertEqual(routines.parse("every evening at 7 open spotify")["time"], "19:00")
+        self.assertIsNone(routines.parse("open chrome at 9"))
+
+    def test_due(self):
+        routines.add(routines.parse("every weekday at 9, open Slack"))
+        self.assertEqual(len(routines.due(datetime(2026, 12, 14, 9, 3))), 1)    # Monday, 3 min late
+        self.assertEqual(len(routines.due(datetime(2026, 12, 14, 9, 4))), 0)    # already ran
+        self.assertEqual(len(routines.due(datetime(2026, 12, 19, 9, 3))), 0)    # Saturday
+        routines.add(routines.parse("every day at 8, open Chrome"))
+        self.assertEqual(len(routines.due(datetime(2026, 12, 15, 8, 25))), 0)   # 25 min late: skipped
+
+
+class Contacts(unittest.TestCase):
+    def test_find(self):
+        self.assertEqual(contacts.find("ritwik")["slack"], "U001")
+        self.assertEqual(contacts.find("Gold Backend Devs channel")["slack"], "C001")
+        self.assertIsNone(contacts.find("ramesh"))
+        self.assertIsNone(contacts.find("gold backend dev that I", fuzzy=False))
+
+
+if __name__ == "__main__":
+    unittest.main()

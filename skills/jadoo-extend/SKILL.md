@@ -27,6 +27,7 @@ Read `docs/jadoo.md` (architecture + "why it's built this way") and `docs/jadoo-
 6. Swift changes need `setup/build-jadoo-listener.sh` + `launchctl kickstart -k gui/$(id -u)/dev.hypermax.jadoo`; Python changes only a brain restart (`kill $(pgrep -f "brain/server[.]py")`).
 
 ## Test (every change)
+- `./setup/test-jadoo.sh` must pass; add a test case in `jadoo/tests/test_jadoo.py` for every new phrasing or bug.
 - Plans: `cd jadoo/brain && ../.venv/bin/python -c "from fastpath import fast_plan; print(fast_plan('<phrase>', {'running_apps': ['Slack']}))"`; tier 1: `jadoo/bin/jadoo --dry-run "<phrase>"`.
 - End to end as the listener would: `curl -s -X POST -H "X-Jadoo-Token: $(cat ~/.jadoo/token)" -d '{"text":"Jadoo, …","source":"voice"}' http://127.0.0.1:47823/utterance`, then read `~/.jadoo/jadoo.log`.
 - Irreversible paths: only in the owner's own Slack DM or a scratch TextEdit doc; verify by reading the app back (cua-driver `get_window_state … query`), never from Jadoo's own log. Check "no" cancels and "confirm" runs exactly once.
