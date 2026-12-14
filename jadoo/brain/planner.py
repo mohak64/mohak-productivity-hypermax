@@ -15,7 +15,8 @@ import time
 
 ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size", "menu_click",
                 "press_keys", "type_text", "start_typing", "open_url", "say", "slack_message", "agent_task", "media",
-                "gold_cx", "cx_issue", "tasks_status", "cancel_task", "pagerduty", "listen_mode"]
+                "gold_cx", "cx_issue", "tasks_status", "cancel_task", "pagerduty", "listen_mode",
+                "slack_mention", "polish_text"]
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -73,7 +74,14 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - type_text {text, press_enter?, app?}: type text into the focused field.
 - start_typing {app?}: the owner wants to dictate into an app. Without a named app it is the app in
   front (Chrome, Paradev, Cursor…), except chat apps (Slack, WhatsApp, Mail…) where it is Paradev. Use for "start typing", "I want to give a prompt", "let me type".
-- slack_message {to, text}: draft a Slack message to a person or channel from the contacts list (use
+- slack_mention {name}: in a Slack message box being dictated, insert a real @-mention of a person or group
+  ("tag wealth and lending devs", "cc Hrutvik"): types @name and picks Slack's suggestion.
+- polish_text {}: fix the grammar / reframe / make the English better of the text in the focused box
+  (Slack draft, prompt). Never use agent_task to rewrite a draft.
+- slack_message {to, text}: "open leave tracker on Slack and type a message" = slack_message with
+  text "" (it opens the channel, even one not in contacts, and everything he says next is typed there
+  until he says send). Never an agent_task for opening a Slack channel or typing a message. Otherwise:
+  draft a Slack message to a person or channel from the contacts list (use
   the contact's name as "to"; "text" is exactly what the owner wants to say, cleaned of filler words but not
   reworded). It is only typed, not sent: the owner says "send" afterwards. Use for "message X", "tell X
   that…", "ping X on Slack", "send X a message saying…". If the person is not in the contacts list,

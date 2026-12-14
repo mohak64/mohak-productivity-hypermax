@@ -264,6 +264,18 @@ class Fixes1214(unittest.TestCase):
         self.assertEqual(fastpath.fast_plan("smaller centre", {}), [{"action": "window_size", "mode": "center"}])
 
 
+class SlackCompose(unittest.TestCase):
+    def test_phrases(self):
+        self.assertEqual(fastpath.fast_plan("tag wealth and lending devs", {}),
+                         [{"action": "slack_mention", "name": "wealth and lending devs"}])
+        self.assertEqual(fastpath.fast_plan("cc and tag Hrutvik", {}), [{"action": "slack_mention", "name": "hrutvik"}])
+        for c in ("fix the grammar", "reframe the message", "make the english better", "polish it"[:-3]):
+            self.assertEqual(fastpath.fast_plan(c, {}), [{"action": "polish_text"}], c)
+
+    def test_shift_enter_is_safe(self):
+        self.assertIsNone(guard.risk("press_key", {"keys": ["shift", "return"], "app": "Slack"}, ""))
+
+
 class Ambient(unittest.TestCase):
     """No "Jadoo": only the owner's clearly verified voice, never without a voiceprint or in a call."""
     def brain(self, verify_result, enrolled=True, always=True):

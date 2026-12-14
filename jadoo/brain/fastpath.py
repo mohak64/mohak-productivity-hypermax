@@ -215,6 +215,15 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
                     r"|meeting mode)", c):
         return [{"action": "listen_mode", "on": False}]
 
+    # in a message box: real @-mentions and grammar fixes
+    m = re.fullmatch(r"(?:and )?(?:cc (?:and )?)?(?:tag|mention)\s+(.+)", c)
+    if m:
+        return [{"action": "slack_mention", "name": m.group(1)}]
+    if re.fullmatch(r"(?:fix|correct|check)(?: the| my)? (?:grammar|english|spelling)(?: of (?:the |my |this )?(?:message|draft|text|prompt))?"
+                    r"|(?:reframe|rephrase|polish|improve|clean up|rewrite)(?: the| my| this)?(?: message| draft| text| prompt| english)?"
+                    r"|make (?:the |my )?english better", c):
+        return [{"action": "polish_text"}]
+
     # PagerDuty triage ("pager duty", "pagerduty", "check alerts", "what paged")
     if re.fullmatch(r"(?:open |start |check |run |do )?(?:pager ?duty|pager|pages?|(?:the |my )?(?:wealth )?alerts?|what paged)"
                     r"(?: alerts?| issues?)?", c):

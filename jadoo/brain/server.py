@@ -354,7 +354,9 @@ class Brain:
             self.mode = "confirming"
             self.confirm_since = time.time()
             detail = outcome.get("text", "This step is irreversible")
-            say((detail if len(detail) <= 60 else "This step needs your OK") + ". Confirm?")
+            short = re.split(r"\s*[(:;—-]\s|\. ", detail)[0].strip()  # "Press Enter in Slack (sends…)" -> "Press Enter in Slack"
+            short = " ".join(short.split()[:12])
+            say(f"Should I {short[0].lower() + short[1:]}? Say confirm" if short else "Confirm?")
             self.set_status("confirming", f"{outcome.get('text', '')}. Say confirm")
         else:
             self.mode = "command"
@@ -507,11 +509,11 @@ class Brain:
                     press_keys("return")
                     self.recent.add("send", f"sent what was typed in {self.typing_proc or 'the app'}")
                     self.typed_tail = ("", 0.0)
-                    if self.draft_only:
-                        self.mode = "command"
+                    if self.draft_only or self.typing_proc in MESSAGING_APPS:
+                        self.mode = "command"  # a chat message is done once sent
                     # A prompt box (Paradev, Cursor…): stay in typing mode, so the next thing said is the
                     # next prompt, typed in the same place. "stop" (or switching apps) ends it.
-                    log("typing: sent" + ("" if self.draft_only else "; still typing for the next prompt"))
+                    log("typing: sent" + ("" if self.mode == "command" else "; still typing for the next prompt"))
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["sent"]}
                 if lowered in STOP_WORDS:
                     self.mode = "command"
@@ -739,8 +741,10 @@ class Brain:
                         self.typed_tail = ("", 0.0)
                         self.mode = "typing"
                         self.last_typing = time.time()
-                        self.draft_only = a["action"] == "slack_message"
-                        self.typing_proc = process_name(a.get("app") or ("Slack" if self.draft_only else "Paradev"))
+                        # a Slack message with text is a ready draft (only send/edit); without text the
+                        # owner dictates it now, phrase by phrase, typed straight into the box
+                        self.draft_only = a["action"] == "slack_message" and bool(a.get("text"))
+                        self.typing_proc = process_name(a.get("app") or ("Slack" if a["action"] == "slack_message" else "Paradev"))
                 except Exception as e:
                     results.append(f"ERROR {a['action']}: {e}")
                     app = a.get("app")
@@ -755,6 +759,10 @@ class Brain:
             if (how == "claude" and addressed and not joined and self.mode == "command" and results and len(results) == len(actions)
                     and not any(str(r).startswith("ERROR") for r in results) and learned.learnable(rest, actions)):
                 log(f"learned {learned.remember(rest, actions)!r} -> {[a['action'] for a in actions]}")
+            if (resume_mode and resume_mode[0] == "typing" and actions and self.mode == "command"
+                    and all(x["action"] in ("slack_mention", "polish_text") for x in actions)):
+                self.mode, self.draft_only = resume_mode  # back to dictating in the same box
+                self.last_typing = time.time()
             out = {"ok": True, "mode": self.mode, "handled": True, "results": results,
                    "seconds": round(time.time() - t0, 1)}
             if arm and self.mode != "typing":

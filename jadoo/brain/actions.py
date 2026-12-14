@@ -297,8 +297,17 @@ def slack_message(to: str, text: str = "") -> str:
     the owner says "send" to press Enter."""
     import contacts
     c = contacts.find(to)
-    if not c:
-        raise RuntimeError(f"no Slack contact matching {to!r}")
+    if not c or not c.get("slack"):  # not in the contacts list: Slack's own quick switcher finds it
+        _activate("Slack")
+        press_keys("cmd+k")
+        time.sleep(0.5)
+        type_text(to.lstrip("#"))
+        time.sleep(1.2)
+        _osascript('tell application "System Events" to key code 36')  # Enter in the switcher opens it
+        time.sleep(1.2)
+        if text:
+            type_text(text)
+        return f"opened {to} in Slack via the switcher" + (" and drafted the message" if text else "; dictate the message")
     team = contacts.load().get("slack_team", "")
     kind = "channel" if c.get("channel") or c["slack"].startswith(("C", "G")) else "user"
     subprocess.run(["open", f"slack://{kind}?team={team}&id={c['slack']}"], check=True, timeout=20)
@@ -314,6 +323,67 @@ def slack_message(to: str, text: str = "") -> str:
     if text:
         type_text(text)
     return f"drafted Slack message to {c['name']} (say 'send')"
+
+
+def slack_mention(name: str) -> str:
+    """Insert a real @-mention in the focused Slack message box: type @handle, let Slack's
+    autocomplete open, pick the top suggestion with Tab (never Enter: Enter would send)."""
+    import contacts
+    c = contacts.find(name.lstrip("@").replace("-", " "))
+    if c and c.get("handle"):        # a user group / exact handle from the private contacts
+        handle = c["handle"]
+    elif c and not c["name"].startswith("#"):
+        handle = c["name"].split()[0]  # a person: first name is enough for Slack's suggestions
+    else:
+        handle = name.lstrip("@").replace(" ", "-")
+    type_text("@" + handle)
+    time.sleep(1.2)
+    press_keys("tab")
+    time.sleep(0.2)
+    type_text(" ")
+    return f"mentioned @{handle}"
+
+
+POLISH_PROMPT = ("Rewrite this chat message in clear, natural, professional English. Keep the meaning, the "
+                 "tone (short and friendly), names and numbers; fix grammar and speech-recognition slips; do "
+                 "not add new facts, greetings or sign-offs. Output ONLY the rewritten message.\n\nMessage:\n")
+
+
+def polish_text() -> str:
+    """Fix the grammar of the text in the focused box (a Slack draft, a prompt…): copy it, let
+    Claude rewrite it, put it back. Lines starting with "cc" (mentions) are kept and re-tagged as
+    real mentions; new lines are Shift+Enter so a chat app never sends."""
+    old = subprocess.run(["pbpaste"], capture_output=True).stdout
+    try:
+        press_keys("cmd+a"); time.sleep(0.1); press_keys("cmd+c"); time.sleep(0.25)
+        draft = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout.strip()
+    finally:
+        subprocess.run(["pbcopy"], input=old)
+    if not draft:
+        press_keys("right")
+        return "nothing to fix: the box is empty"
+    lines = draft.splitlines()
+    cc = [l for l in lines if re.match(r"\s*cc\b", l, re.I)]
+    body = "\n".join(l for l in lines if l not in cc).strip()
+    env = {k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"}
+    out = subprocess.run([shutil.which("claude") or "claude", "-p", "--model", "sonnet", "--tools", "",
+                          "--setting-sources", "", "--no-session-persistence", POLISH_PROMPT + body],
+                         capture_output=True, text=True, timeout=60, env=env)
+    fixed = out.stdout.strip()
+    if out.returncode != 0 or not fixed:
+        press_keys("right")
+        raise RuntimeError("couldn't rewrite the text")
+    press_keys("cmd+a")
+    for i, line in enumerate(fixed.splitlines()):
+        if i:
+            press_keys("shift+return")
+        type_text(line)
+    for line in cc:  # cc @group: typed again as real mentions
+        press_keys("shift+return")
+        type_text("cc ")
+        for word in line.split()[1:]:
+            slack_mention(word) if word.startswith("@") else type_text(word + " ")
+    return "rewrote the text"
 
 
 def open_url(url: str) -> str:
@@ -556,7 +626,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "listen_mode": listen_mode,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "polish_text": polish_text, "listen_mode": listen_mode,
     "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 

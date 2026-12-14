@@ -99,6 +99,8 @@ def risk(tool: str, args: dict, transcript: str) -> str | None:
             return f"press Cmd+Enter in {app or 'the app'} (usually sends)"
         if mods and {"delete", "backspace"} & set(keys):
             return f"press Cmd+Delete in {app or 'the app'} (moves to trash)"
+        if "shift" in keys:  # Shift+Enter is a new line in every chat app, never a send
+            return None
         if ENTER_KEYS & set(keys) and app in MESSAGING_APPS:
             return f"press Enter in {app} (sends the message)"
         return None
@@ -146,6 +148,11 @@ def main() -> int:
     except (OSError, json.JSONDecodeError):
         pass
     PENDING.write_text(json.dumps({"action": desc, "at": time.time()}))
+    try:  # what was blocked, for tuning the rules later (no screen content)
+        with open(TOKEN.parent / "guard.log", "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} blocked {call.get('tool_name')}: {desc}\n")
+    except OSError:
+        pass
     print(f"BLOCKED: this would {desc}. That is irreversible and needs the owner's spoken confirmation. "
           f"Stop now and reply exactly: CONFIRM: <one short line saying what you are about to do>",
           file=sys.stderr)
