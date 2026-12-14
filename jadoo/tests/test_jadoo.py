@@ -185,13 +185,14 @@ class VoiceTrust(unittest.TestCase):
         b.voice_ready = mock.Mock(wait=lambda timeout: True)
         b.voice = mock.Mock(enrolled=lambda: True, verify=lambda path: verify_result)
         b.owner_seen = owner_seen
+        b.voice.ADAPT_MIN = 0.5
         return b
 
     def test_short_send_after_owner(self):
         wav = TMP / "a.wav"; wav.write_bytes(b"x")
         b = self.brain((False, None), time.time() - 10)
         self.assertTrue(b.voice_ok("voice", str(wav), "send")[0])
-        self.assertFalse(b.voice_ok("voice", str(wav), "delete everything now")[0])  # not a control word
+        self.assertTrue(b.voice_ok("voice", str(wav), "laptop")[0])   # any too-short follow-up in the window
         b = self.brain((False, None), time.time() - 600)
         self.assertFalse(b.voice_ok("voice", str(wav), "send")[0])  # owner not seen recently
         b = self.brain((False, 0.12), time.time() - 10)

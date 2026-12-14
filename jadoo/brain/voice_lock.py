@@ -156,6 +156,29 @@ class VoiceLock:
         self.print = centroid
         return self.cfg
 
+    # ------------------------------------------------------------ adaptation
+    ADAPT_MIN = 0.5   # only clearly-owner phrases teach the voiceprint (another voice never gets in)
+    ADAPT_MAX = 30    # most recent adapted phrases kept
+
+    def adapt(self, path: str) -> None:
+        """Fold a confidently matched real command into the voiceprint, so it learns how the
+        owner sounds when giving commands (short, natural) and not only when reading enrollment
+        sentences. Enrollment embeddings always stay in; adapted ones are capped and rolling."""
+        e = self.embed(path)
+        if e is None or self.print is None:
+            return
+        base_f, adapt_f = DIR / "enroll.npy", DIR / "adapted.npy"
+        if not base_f.exists():
+            base = [x for x in (self.embed(str(p)) for p in sorted((DIR / "samples").glob("*.wav"))) if x is not None]
+            np.save(base_f, np.stack(base))
+        base = np.load(base_f)
+        adapted = np.load(adapt_f) if adapt_f.exists() else np.zeros((0, base.shape[1]))
+        adapted = np.vstack([adapted, e[None, :]])[-self.ADAPT_MAX:]
+        np.save(adapt_f, adapted)
+        c = np.vstack([base, adapted]).mean(axis=0)
+        self.print = c / np.linalg.norm(c)
+        np.save(DIR / "voiceprint.npy", self.print)
+
     @staticmethod
     def reset() -> None:
         shutil.rmtree(DIR, ignore_errors=True)

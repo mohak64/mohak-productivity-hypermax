@@ -58,6 +58,10 @@ final class Listener: NSObject {
     // After "Jadoo" (or "Jadoo, Paradev") and a pause, the next phrase continues the command.
     private var armedPrefix = ""
     private var armedUntil = Date.distantPast
+    // Audio of the last phrase sent, and of a bare "Jadoo" that armed us: the voice check then runs
+    // on "Jadoo" + the command together (2-3 s of speech) instead of a half-second "Slack".
+    private var lastSentAudio: [AVAudioPCMBuffer] = []
+    private var armedAudio: [AVAudioPCMBuffer] = []
     private var lastChange = Date()
     private var taskStarted = Date()
     private var buffers: [AVAudioPCMBuffer] = []
@@ -196,13 +200,17 @@ final class Listener: NSObject {
             outText = "Jadoo " + text
             wake = true
         }
+        var voiceAudio = audio
         if !wake, mode == "command", Date() < armedUntil {
             outText = armedPrefix + " " + text
             wake = true
+            voiceAudio = armedAudio + audio
         }
         armedUntil = .distantPast
+        armedAudio = []
         guard wake || ["typing", "enrolling", "confirming"].contains(mode) else { return }  // not for Jadoo: never stored or sent
-        let wav = writeWav(audio)
+        lastSentAudio = voiceAudio
+        let wav = writeWav(voiceAudio)
         send(text: outText, wav: wav)
     }
 
@@ -253,6 +261,7 @@ final class Listener: NSObject {
                 self.q.async {
                     self.armedPrefix = arm.isEmpty ? "Jadoo" : "Jadoo " + arm
                     self.armedUntil = Date().addingTimeInterval(6)
+                    self.armedAudio = self.lastSentAudio
                 }
             }
             if (obj["handled"] as? Bool) == true, (obj["ok"] as? Bool) == false {

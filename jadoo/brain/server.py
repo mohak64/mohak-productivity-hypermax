@@ -46,7 +46,7 @@ CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do 
                  "ok do it", "okay do it", "send it", "yes send it", "yes send", "approve", "proceed"}
 CANCEL_WORDS = {"no", "cancel", "stop", "dont", "do not", "no thanks", "abort", "never mind", "nevermind"}
 CONFIRM_WAIT = 45     # seconds to answer a confirmation question before it is cancelled
-OWNER_TRUST = 90      # a too-short control word counts if the owner was verified this recently
+OWNER_TRUST = 60      # a too-short follow-up counts if the owner was clearly verified this recently
 MEMORY_SECONDS = 600  # short-term memory: what was said and done in the last 10 minutes
 RECENT_FILE = HOME / "recent.json"
 
@@ -221,6 +221,8 @@ class Brain:
         ok, score = self.voice.verify(audio)
         if ok:
             self.owner_seen = time.time()
+            if score is not None and score >= self.voice.ADAPT_MIN:
+                self.voice.adapt(audio)  # the WAV is deleted by the listener right after
         elif score is not None:  # keep the last 20 rejected phrases (local only) to tune the lock
             rejected = HOME / "voice" / "rejected"
             rejected.mkdir(parents=True, exist_ok=True)
@@ -228,9 +230,9 @@ class Brain:
             for old in sorted(rejected.glob("*.wav"))[:-20]:
                 old.unlink()
         elif score is None and time.time() - self.owner_seen < OWNER_TRUST:
-            word = re.sub(r"[^a-z ]", "", strip_wake(text)[1].lower()).strip()
-            if word in SEND_WORDS | STOP_WORDS | CLEAR_WORDS | CONFIRM_WORDS | CANCEL_WORDS:
-                return True, None
+            # Too short to judge right after the owner was clearly verified: a follow-up such as
+            # "send", "laptop", "Slack". A phrase that CAN be judged and doesn't match is still refused.
+            return True, None
         return ok, score
 
     def enroll(self, action: str, count: int = 10) -> dict:
