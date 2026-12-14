@@ -134,6 +134,47 @@ def media_plan(c: str) -> list[dict] | None:
     return None
 
 
+POSITION = {"left": "left", "left side": "left", "right": "right", "right side": "right", "top": "top",
+            "bottom": "bottom", "full screen": "full_screen", "fullscreen": "full_screen"}
+
+
+def arrange_plan(c: str, running: list[str]) -> list[dict] | None:
+    """"paradev on the monitor, slack and chrome on the laptop", "spotify on the left, chrome on the right",
+    "slack on the left of the monitor". Two or more apps sent to the same screen without a position
+    are split left/right automatically. Any app it can't resolve -> None (Claude handles it)."""
+    clauses = [x.strip() for x in re.split(r",|;|\s+and then\s+|\s+then\s+", c) if x.strip()]
+    screens = "laptop screen|external monitor|external display|big screen|laptop|macbook|monitor|screen|display"
+    positions = "left side|right side|left|right|top|bottom|full ?screen"
+    placed = []  # (app, screen or None, position or None)
+    for clause in clauses:
+        m = re.fullmatch(r"(?:put |move |place )?(.+?)\s+(?:on|to|in|at)\s+(?:the |my )?"
+                         rf"(?:({positions})(?:\s+(?:of|on)\s+(?:the |my )?({screens}))?|({screens}))", clause)
+        if not m:
+            return None
+        names = [n for n in re.split(r"\s*(?:,|\band\b|&)\s*", m.group(1)) if n]
+        apps = [resolve_app(n, running) for n in names]
+        if not apps or None in apps:
+            return None
+        pos = POSITION.get((m.group(2) or "").replace("  ", " ")) if m.group(2) else None
+        screen = TARGET.get(m.group(3) or m.group(4) or "")
+        for a in apps:
+            placed.append([a, screen, pos])
+    if len(placed) < 2 and not any(p[2] for p in placed):
+        return None  # a single "X on the monitor" is the normal move rule
+    for screen in {p[1] for p in placed if p[1]}:  # auto-split apps sharing a screen with no position
+        same = [p for p in placed if p[1] == screen and not p[2]]
+        if len(same) == 2:
+            same[0][2], same[1][2] = "left", "right"
+    plan = []
+    for app, screen, pos in placed:
+        plan.append({"action": "open_app", "app": app})
+        if screen:
+            plan.append({"action": "move_window", "target": screen, "app": app})
+        if pos:
+            plan.append({"action": "window_size", "mode": pos, "app": app})
+    return plan
+
+
 def fast_plan(command: str, context: dict) -> list[dict] | None:
     c = command.lower().strip(" .,!?")
     c = re.sub(r"[,\s]+please$", "", re.sub(r"^please[,\s]+", "", c))
@@ -142,6 +183,10 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     planned = media_plan(c)
     if planned:
         return planned
+    if re.search(r",| and | then ", c) or re.search(r"\b(left|right|top|bottom)\b", c):
+        planned = arrange_plan(c, running)
+        if planned:
+            return planned
 
     # Main grammar: "<app>, <action>"
     app, rest = split_app(command, running)

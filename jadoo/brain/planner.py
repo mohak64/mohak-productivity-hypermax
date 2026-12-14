@@ -27,7 +27,8 @@ ACTION_SCHEMA = {
                     "action": {"type": "string", "enum": ACTION_NAMES},
                     "app": {"type": "string"},
                     "target": {"type": "string", "enum": ["monitor", "laptop"]},
-                    "mode": {"type": "string", "enum": ["full_screen", "maximize"]},
+                    "mode": {"type": "string", "enum": ["full_screen", "maximize", "left", "right", "top", "bottom",
+                                                        "top_left", "top_right", "bottom_left", "bottom_right"]},
                     "path": {"type": "array", "items": {"type": "string"}},
                     "keys": {"type": "string"},
                     "text": {"type": "string"},
@@ -56,8 +57,10 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - quit_app {app} / hide_app {app}
 - move_window {target: monitor|laptop, app?}: move a window to the external monitor or the laptop screen
   (maximized). Without app it moves the frontmost window.
-- window_size {mode: full_screen|maximize, app?}: full_screen = macOS full screen; maximize = fill the
-  screen but keep the Dock visible.
+- window_size {mode, app?}: full_screen = macOS full screen; maximize = fill the screen but keep the
+  Dock visible; left/right/top/bottom = that half of the window's current screen; top_left etc. =
+  quarters. To arrange several apps ("Slack on the left of the monitor, Chrome on the right") use
+  move_window to the screen first, then window_size with the half, for each app.
 - menu_click {app, path}: click a menu item, path from the menu bar, e.g. Paradev settings =
   {app:"Paradev", path:["Paradev","Settings"]}. Paradev menus: Paradev(Settings, Hide Paradev, Quit
   Paradev), File(New Window, Add Project from Folder…, Close Window), View(Reload, Zoom In, Zoom Out,

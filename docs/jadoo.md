@@ -10,6 +10,8 @@ Design and the reasoning behind it: [jadoo-v2-design.md](jadoo-v2-design.md).
 |---|---|---|
 | "Jadoo, Chrome" / "Jadoo, Chrome, monitor" / "…, laptop" | open / move the app's window (maximized above the Dock) | 0 |
 | "Jadoo, Slack, full screen" / "…, maximize" / "…, close" / "…, hide" | resize / quit / hide | 0 |
+| "Jadoo, Paradev on the monitor, Slack and Chrome on the laptop" / "Spotify on the left, Chrome on the right" / "Slack on the left of the monitor" | arranges several windows at once; two apps sent to one screen split left/right; halves and quarters use macOS's Window > Move & Resize | 0 |
+| hold **⌃⌥Space** and speak (no "Jadoo" needed), let go | **push-to-talk**: sent the moment you release; for noisy rooms or meetings | — |
 | "Jadoo, Paradev, type" (or just "Jadoo, type") | clicks into Paradev's agent prompt; everything you say is typed | 0 |
 | while typing: "send" · "clear" · "stop" | Enter · empty the box · leave typing mode | 0 |
 | "Jadoo, Slack, Jane, can you review my PR" / "Jadoo, tell Jane that …" | opens the DM by Slack ID and types a **draft**; "send" sends it | 0 |

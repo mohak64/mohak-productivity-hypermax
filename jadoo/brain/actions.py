@@ -122,8 +122,18 @@ def move_window(target: str, app: str | None = None) -> str:
     return _window_tools("move", target, "--process", proc)
 
 
+HALVES = {"left": "Left", "right": "Right", "top": "Top", "bottom": "Bottom", "top_left": "Top Left",
+          "top_right": "Top Right", "bottom_left": "Bottom Left", "bottom_right": "Bottom Right"}
+
+
 def window_size(mode: str, app: str | None = None) -> str:
     proc = _activate(app, need_window=True) if app else _front_process()
+    if mode in HALVES:  # macOS's own Window > Move & Resize, which every app respects
+        js = """function run(argv) { const [proc, item] = argv;
+          const w = Application('System Events').processes.byName(proc).menuBars[0].menuBarItems.byName('Window').menus[0];
+          w.menuItems.byName('Move & Resize').menus[0].menuItems.byName(item).click(); return item; }"""
+        _osascript(js, "JavaScript", proc, HALVES[mode])
+        return f"{proc} -> {mode.replace('_', ' ')} half" if "_" not in mode else f"{proc} -> {mode.replace('_', ' ')}"
     return _window_tools("size", {"full_screen": "full", "maximize": "dock"}[mode], "--process", proc)
 
 

@@ -12,6 +12,7 @@
 
 import AppKit
 import ApplicationServices
+import Carbon
 import AVFoundation
 import Speech
 
@@ -68,6 +69,29 @@ final class Listener: NSObject {
     var mode = "command" { didSet { DispatchQueue.main.async { self.onMode?(self.mode) } } }
     var paused = false
     var onMode: ((String) -> Void)?
+    // Push-to-talk (hold ⌃⌥Space): everything said while holding is for Jadoo, no wake word
+    // needed, and letting go sends it at once instead of waiting for silence.
+    private var pttActive = false
+    private var pttUtterance = false
+
+    func pttDown() {
+        q.async {
+            guard !self.paused, !self.pttActive else { return }
+            self.pttActive = true
+            self.newTask()           // start the phrase fresh at the key press
+            self.pttUtterance = true
+            self.chimed = true
+            DispatchQueue.main.async { NSSound(named: "Pop")?.play(); ducker.duck() }
+        }
+    }
+
+    func pttUp() {
+        q.asyncAfter(deadline: .now() + 0.35) {  // let the last words arrive
+            guard self.pttActive else { return }
+            self.pttActive = false
+            self.finish()
+        }
+    }
 
     func start() {
         SFSpeechRecognizer.requestAuthorization { status in
@@ -151,6 +175,7 @@ final class Listener: NSObject {
             peak = 0; lastLevelLog = Date()
         }
         let quiet = Date().timeIntervalSince(lastChange)
+        if pttActive { return }  // holding the key: the release ends the phrase, not a pause
         if !transcript.isEmpty && quiet >= silenceToEnd { finish(); return }
         // Recognition tasks are limited to about a minute; recycle idle ones early.
         if transcript.isEmpty && Date().timeIntervalSince(taskStarted) > 50 { newTask() }
@@ -160,11 +185,17 @@ final class Listener: NSObject {
         DispatchQueue.main.async { ducker.restore() }
         let text = transcript.trimmingCharacters(in: .whitespaces)
         let audio = buffers
+        let fromPtt = pttUtterance
+        pttUtterance = false
         newTask()
         guard !text.isEmpty else { return }
         let range = NSRange(text.startIndex..., in: text)
         var wake = wakeHint.firstMatch(in: text, range: range) != nil
         var outText = text
+        if fromPtt, !wake, mode == "command" {
+            outText = "Jadoo " + text
+            wake = true
+        }
         if !wake, mode == "command", Date() < armedUntil {
             outText = armedPrefix + " " + text
             wake = true
@@ -289,6 +320,22 @@ final class BrainSupervisor {
     }
 }
 
+// ⌃⌥Space as a global hot key (Carbon: gives both press and release, and consumes the keys).
+var pttListener: Listener?
+func installPushToTalk(_ l: Listener) {
+    pttListener = l
+    var ref: EventHotKeyRef?
+    let id = EventHotKeyID(signature: OSType(0x4A44_4F4F), id: 1)  // 'JDOO'
+    RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey), id, GetApplicationEventTarget(), 0, &ref)
+    var types = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                 EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
+    InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+        if GetEventKind(event) == UInt32(kEventHotKeyPressed) { pttListener?.pttDown() } else { pttListener?.pttUp() }
+        return noErr
+    }, 2, &types, nil, nil)
+    log("push-to-talk: hold ⌃⌥Space")
+}
+
 final class App: NSObject, NSApplicationDelegate {
     let listener = Listener()
     let brain = BrainSupervisor()
@@ -300,7 +347,7 @@ final class App: NSObject, NSApplicationDelegate {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "🎙"
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Jadoo — say “Jadoo, …”", action: nil, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Jadoo — say “Jadoo, …” or hold ⌃⌥Space", action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
         pauseItem = NSMenuItem(title: "Pause listening", action: #selector(togglePause), keyEquivalent: "")
         pauseItem.target = self
@@ -317,6 +364,7 @@ final class App: NSObject, NSApplicationDelegate {
         log("accessibility trusted: \(AXIsProcessTrustedWithOptions(opts)) (bundle \(Bundle.main.bundleIdentifier ?? "?"), path \(Bundle.main.bundlePath))")
         brain.start()
         listener.start()
+        installPushToTalk(listener)
         // Electron apps (Slack, Spotify, VS Code, Cursor…) hide their page content from
         // accessibility clients unless asked. Ask every app as it comes to the front, so the
         // brain's screen snapshot and the screen agent can see inside them. Other apps ignore it.
