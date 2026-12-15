@@ -946,6 +946,44 @@ def restart_self() -> str:
     return "restarting"
 
 
+STANDUP_LABEL = "dev.hypermax.standup"
+STANDUP_PLIST = Path.home() / "Library" / "LaunchAgents" / f"{STANDUP_LABEL}.plist"
+STANDUP_SCRIPT = REPO / "jadoo" / "bin" / "standup-to-slack"
+
+
+def schedule_standup(time_: str = "11:45", off: bool = False) -> str:
+    """Daily standup to the owner's own Slack DM as a macOS LaunchAgent: runs even when Jadoo isn't,
+    and a run missed while the Mac slept happens as soon as it wakes (launchd catches up)."""
+    uid = str(os.getuid())
+    subprocess.run(["launchctl", "bootout", f"gui/{uid}/{STANDUP_LABEL}"], capture_output=True)
+    if off:
+        STANDUP_PLIST.unlink(missing_ok=True)
+        return "daily standup routine removed"
+    m = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?", time_.strip().lower().replace(" ", ""))
+    if not m:
+        raise RuntimeError(f"can't read the time {time_!r}")
+    h, mi = int(m.group(1)), int(m.group(2) or 0)
+    h = h + 12 if m.group(3) == "pm" and h < 12 else (0 if m.group(3) == "am" and h == 12 else h)
+    import plistlib
+    STANDUP_PLIST.parent.mkdir(parents=True, exist_ok=True)
+    STANDUP_PLIST.write_bytes(plistlib.dumps({
+        "Label": STANDUP_LABEL, "ProgramArguments": [str(STANDUP_SCRIPT)],
+        "StartCalendarInterval": {"Hour": h, "Minute": mi},
+        "EnvironmentVariables": {"PATH": f"{Path.home()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
+        "StandardOutPath": str(Path.home() / ".jadoo" / "standup.log"),
+        "StandardErrorPath": str(Path.home() / ".jadoo" / "standup.log"),
+    }))
+    subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(STANDUP_PLIST)], check=True, capture_output=True)
+    return f"standup goes to your Slack DM every day at {h:02d}:{mi:02d}"
+
+
+def standup_now() -> str:
+    """Send today's standup to the owner's own DM now (again, if it was already sent)."""
+    subprocess.Popen([str(STANDUP_SCRIPT), "--force"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return "standup started; it lands in your Slack DM in a few minutes"
+
+
 def dismiss_tasks() -> str:
     return "cleared the task list"  # the brain does it
 
@@ -998,7 +1036,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "slack_do": slack_do, "slack_activity": slack_activity, "dismiss_tasks": dismiss_tasks, "island_position": island_position, "clipboard_history": clipboard_history, "clipboard_paste": clipboard_paste, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "slack_do": slack_do, "slack_activity": slack_activity, "schedule_standup": schedule_standup, "standup_now": standup_now, "dismiss_tasks": dismiss_tasks, "island_position": island_position, "clipboard_history": clipboard_history, "clipboard_paste": clipboard_paste, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
     "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 

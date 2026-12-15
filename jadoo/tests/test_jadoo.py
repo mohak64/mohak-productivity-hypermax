@@ -369,6 +369,16 @@ class IslandAndTasks(unittest.TestCase):
             self.assertEqual([r["id"] for r in t.visible()], [a])
 
 
+class StandupRoutine(unittest.TestCase):
+    def test_phrases(self):
+        self.assertEqual(fastpath.fast_plan("every day at 11:45, send my standup to Slack", {}),
+                         [{"action": "schedule_standup", "time_": "11:45"}])
+        self.assertEqual(fastpath.fast_plan("every day at 11.45 am standup to my slack", {}),
+                         [{"action": "schedule_standup", "time_": "11:45am"}])
+        self.assertEqual(fastpath.fast_plan("send my standup now", {}), [{"action": "standup_now"}])
+        self.assertEqual(fastpath.fast_plan("stop the daily standup", {}), [{"action": "schedule_standup", "off": True}])
+
+
 class Clipboard(unittest.TestCase):
     def test_phrases(self):
         self.assertEqual(fastpath.fast_plan("clipboard history", {}), [{"action": "clipboard_history"}])

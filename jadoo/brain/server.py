@@ -893,6 +893,9 @@ class Brain:
                             say(f"No running task {n}")
                             results[-1] = f"no running task {n}"
                         continue
+                    if a["action"] in ("schedule_standup", "standup_now"):
+                        say(results[-1][0].upper() + results[-1][1:])
+                        continue
                     if a["action"] == "dismiss_tasks":
                         n = self.tasks.dismiss()
                         log(f"dismissed {n} task rows")

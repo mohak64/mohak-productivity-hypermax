@@ -247,6 +247,18 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     if m:
         return [{"action": "clipboard_paste", "n": ORD[m.group(1)]}]
 
+    # daily standup to my own Slack DM ("every day at 11:45, send my standup to Slack")
+    m = re.fullmatch(r"(?:every ?day|daily|each day|every weekday) (?:at )?(\d{1,2}(?:[:. ]\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?)[, ]*"
+                     r"(?:send |post )?(?:me )?(?:my |the )?stand ?up(?: update)?(?: (?:to|on|in) (?:my )?(?:slack|dm|personal slack))?", c)
+    if m:
+        when = re.sub(r"\s*([ap])\.?m\.?$", r"\1m", m.group(1).strip())  # "11.45 a.m." -> "11.45am"
+        when = re.sub(r"[. ](\d{2})", r":\1", when)                    # "11.45" / "11 45" -> "11:45"
+        return [{"action": "schedule_standup", "time_": when}]
+    if re.fullmatch(r"(?:stop|cancel|remove|delete) (?:the |my )?(?:daily )?stand ?up(?: routine)?", c):
+        return [{"action": "schedule_standup", "off": True}]
+    if re.fullmatch(r"(?:send|post|give)(?: me)? (?:my |the )?stand ?up(?: update)?(?: (?:to|on|in) (?:my )?(?:slack|dm))?(?: now)?|stand ?up to slack", c):
+        return [{"action": "standup_now"}]
+
     # the floating island: clear its task list, move it out of the way
     if re.fullmatch(r"(?:clear|hide|dismiss|remove|close)(?: all| the| my)* (?:tasks?|task list|activities|activity list|list)", c):
         return [{"action": "dismiss_tasks"}]

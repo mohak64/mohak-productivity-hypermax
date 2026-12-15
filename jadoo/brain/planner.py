@@ -18,7 +18,7 @@ ACTION_NAMES = ["open_app", "quit_app", "hide_app", "move_window", "window_size"
                 "gold_cx", "cx_issue", "tasks_status", "cancel_task", "pagerduty", "listen_mode",
                 "slack_mention", "polish_text", "beekeeper_connect", "beekeeper_query",
                 "clipboard_history", "clipboard_paste", "slack_do", "slack_activity", "dismiss_tasks",
-                "island_position"]
+                "island_position", "schedule_standup", "standup_now"]
 
 ACTION_SCHEMA = {
     "type": "object",
@@ -85,6 +85,9 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - slack_activity {n}: "check activity 2" / "handle the second activity" / "activity number three": take item
   n of Slack's Activity list and hand it to Claude in Cursor (finds the thread, links the CX ticket with
   the OGold thread, drafts replies). n starts at 1 = newest.
+- schedule_standup {time_, off?}: daily standup posted to the owner's own Slack DM (from all his Claude
+  sessions), as a macOS job that runs even if Jadoo is closed. off=true removes it.
+- standup_now {}: build and post the standup to his own DM now.
 - dismiss_tasks {}: clear the task list off the floating island ("clear tasks", "hide the tasks").
 - island_position {where: top|bottom}: move Jadoo's floating island ("move Jadoo to the bottom").
 - slack_mention {name}: in a Slack message box being dictated, insert a real @-mention of a person or group
