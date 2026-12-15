@@ -131,6 +131,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 
 36. **"Stop Jadoo" was typed and the typing banner never went away.** Only a leading "Jadoo" made a command, so "Stop Jadoo", "Close" and the misheard "Charu stop" were dictated; after "send" typing mode lasted 5 min. Now any short stop phrase ends typing with Jadoo's name anywhere ("stop", "stop Jadoo", "close", "stop listening", "exit", "done", "bas", "ruk ja", "band karo", or one word + "stop"), the island closes at once, and after a send typing ends after 30 s of silence (checked every 10 s, not only when speech arrives). Longer sentences that contain "stop"/"close" are still typed.
 
+37. **"Jadoo, stop" left the island listening.** Outside typing it only paused Spotify, then opened the 20 s follow-up window, and ambient listening carried on. Now any stop phrase ("stop", "Jadoo stop", "stop Jadoo", "bas", "close"…), in command or typing mode, means go away: stop the agent, pause music, close the island, no follow-up, and ambient listening is off until a phrase with "Jadoo" (`quiet` flag; `/health` reports always=false meanwhile). "Stop the music" is still just a pause.
+
 ## Permissions
 
 Jadoo: Microphone, Speech Recognition, Accessibility. Python (the brain): Accessibility, Automation → System Events. cua-driver (agent): Accessibility, Screen Recording. Dictation on.

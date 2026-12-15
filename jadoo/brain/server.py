@@ -182,6 +182,7 @@ class Brain:
         self.mode = "command"          # or "typing"
         self.followup_until = 0.0
         self.island = "top"            # where the floating island sits: "top" (notch) or "bottom"
+        self.quiet = False             # after "stop": hidden and deaf to ambient speech until "Jadoo …"
         self.always = True             # ambient: act on the owner's own voice without "Jadoo" (needs a voiceprint)
         self.fragment: dict | None = None   # last phrase that meant nothing (maybe half a sentence)
         self.status = {"state": "idle", "text": "", "at": 0.0}  # what the floating bar shows
@@ -341,8 +342,29 @@ class Brain:
         return better
 
     def ambient_active(self) -> bool:
-        """Ambient listening only with a voiceprint: otherwise anyone talking nearby could drive the Mac."""
-        return self.always and self.voice is not None and self.voice.enrolled()
+        """Ambient listening only with a voiceprint (otherwise anyone nearby could drive the Mac), and
+        not after "stop" until the owner says "Jadoo" again."""
+        return self.always and not getattr(self, "quiet", False) and self.voice is not None and self.voice.enrolled()
+
+    def go_quiet(self, why: str) -> dict:
+        """"stop" = go away: stop the agent, pause music, close the island, no follow-up window, and
+        ignore speech without "Jadoo" until he says it again (16 Dec: after "stop" the island kept
+        "Listening…" and ambient kept picking up everything)."""
+        if self.agent.running or self.agent_queue:
+            for tid, _, _ in self.agent_queue:
+                self.tasks.update(tid, "cancelled", "stopped by voice")
+            self.agent_queue.clear()
+            self.agent.stop()
+        try:
+            run_action({"action": "media", "command": "pause"})
+        except Exception:
+            pass  # no music playing
+        self.followup_until = 0.0
+        self.quiet = True
+        self.mode = "command"
+        self.set_status("idle")
+        log(f"quiet until 'Jadoo' ({why})")
+        return {"ok": True, "mode": self.mode, "handled": True, "results": ["quiet"]}
 
     def _ambient_block(self, rest: str, audio: str | None) -> str | None:
         """Why a phrase without "Jadoo" must be ignored, or None if it may be for Jadoo. Strict:
@@ -540,13 +562,11 @@ class Brain:
                     log(f"restart asked by voice ({score})")
                     restart_self()
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["restarting"]}
-            if woke_stop(text) and (self.agent.running or self.agent_queue):
-                for tid, _, _ in self.agent_queue:
-                    self.tasks.update(tid, "cancelled", "stopped by voice")
-                self.agent_queue.clear()
-                self.agent.stop()
-                log("agent and its queue stopped by voice")
-                return {"ok": True, "mode": self.mode, "handled": True, "results": ["stopped"]}
+            if self.mode == "command" and (asks_stop(text) or woke_stop(text)):
+                return self.go_quiet(text.strip())
+            if self.quiet and WAKE.search(text) and source == "voice":
+                self.quiet = False  # he called Jadoo: listening again (ambient too)
+                log("awake again")
             if self.mode == "agent":
                 self.mode = "command"  # legacy state: the agent no longer blocks other commands
             if self.mode == "confirming":
@@ -627,11 +647,8 @@ class Brain:
                 # A phrase that is ONLY a control word acts on its own, with or without "Jadoo":
                 # people naturally just say "send" when done. Longer sentences are typed as usual.
                 if asks_stop(text):
-                    self.mode = "command"
-                    self.followup_until = 0.0
-                    self.set_status("idle")  # close the island, not just typing mode
                     log("typing: stopped")
-                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["stopped"]}
+                    return self.go_quiet("stop while typing")
                 lowered = re.sub(r"[^a-z ]", "", rest.lower()).strip()
                 if lowered.split(" ", 1)[-1] in SEND_WORDS and len(lowered.split()) <= 4:
                     lowered = lowered.split(" ", 1)[-1]  # "Paradev bhej do", "ok send"

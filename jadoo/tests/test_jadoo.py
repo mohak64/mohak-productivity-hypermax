@@ -388,6 +388,18 @@ class StopTyping(unittest.TestCase):  # 14–16 Dec: "Stop Jadoo", "Close", "Cha
         for s in ("we need to stop the deployment", "close the ticket after review", "the bus stop is near"):
             self.assertFalse(server.asks_stop(s), s)
 
+    def test_stop_goes_quiet_until_jadoo(self):  # 16 Dec: after "Jadoo stop" the island kept listening
+        b = server.Brain.__new__(server.Brain)
+        b.agent = mock.Mock(running=False)
+        b.agent_queue, b.tasks, b.mode, b.followup_until = [], mock.Mock(), "command", time.time() + 20
+        b.always, b.quiet = True, False
+        b.voice = mock.Mock(enrolled=lambda: True)
+        b.status = {}
+        with mock.patch.object(server, "run_action", lambda a: "paused"):
+            b.go_quiet("Jadoo stop")
+        self.assertEqual((b.quiet, b.followup_until, b.status["state"]), (True, 0.0, "idle"))
+        self.assertFalse(b.ambient_active())  # nothing without "Jadoo" until he says it again
+
     def test_typing_ends_soon_after_send(self):
         b = server.Brain.__new__(server.Brain)
         b.mode, b.last_typing, b.sent_at = "typing", time.time() - 40, time.time() - 40
