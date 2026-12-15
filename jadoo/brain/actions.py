@@ -328,6 +328,22 @@ function run(argv) {
 }"""
 
 
+_FOCUSED_JS = """
+const p = Application('System Events').processes.whose({frontmost: true})[0];
+let r = {app: p.name(), role: '', value: null};
+try { const f = p.attributes.byName('AXFocusedUIElement').value(); r.role = f.role();
+      try { r.value = String(f.value()); } catch (e) {} } catch (e) {}
+JSON.stringify(r);"""
+
+
+def focused_field() -> dict:
+    """The front app and its keyboard-focused element: {"app", "role", "value"} (value may be None)."""
+    try:
+        return json.loads(_osascript(_FOCUSED_JS, "JavaScript"))
+    except Exception:
+        return {"app": "", "role": "", "value": None}
+
+
 def focus_prompt(app: str = "Paradev") -> str:
     proc = _activate(app)
     # Fast path (~0.2 s): cua-driver's query search finds the "Prompt" text area directly.
@@ -342,6 +358,10 @@ def focus_prompt(app: str = "Paradev") -> str:
         if m:
             _cua("click", {"pid": pid, "window_id": wid, "session": "jadoo-prompt",
                            "element_token": f"{state['snapshot_id']}:{m.group(1)}"})
+            if focused_field().get("role") not in ("AXTextArea", "AXTextField"):
+                # the background press didn't move the keyboard there (16 Dec: words went nowhere): click for real
+                _cua("click", {"pid": pid, "window_id": wid, "session": "jadoo-prompt", "delivery_mode": "foreground",
+                               "element_token": f"{state['snapshot_id']}:{m.group(1)}"})
             return f"focused the {app} prompt"
     except Exception:
         pass

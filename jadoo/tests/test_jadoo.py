@@ -28,6 +28,8 @@ import learned  # noqa: E402
 import routines  # noqa: E402
 import server  # noqa: E402
 
+server.log = lambda msg: None  # tests must never write into the real ~/.jadoo/jadoo.log
+
 TMP = Path(tempfile.mkdtemp(prefix="jadoo-tests-"))
 server.HOME = TMP  # rejected-voice samples, recent memory etc. never land in the real ~/.jadoo
 contacts.FILE = TMP / "contacts.json"

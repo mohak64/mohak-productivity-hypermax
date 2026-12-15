@@ -247,6 +247,28 @@ class Brain:
             self.tasks.update(tid, "failed", str(e))
             say(f"{skill} failed")
 
+    def _refocus(self) -> str:
+        from actions import _activate, focus_prompt
+        if self.typing_proc == process_name("Paradev"):
+            return focus_prompt("Paradev")
+        _activate(self.typing_proc)
+        return f"{self.typing_proc} in front"
+
+    def _ready_to_type(self) -> bool:
+        """Before pasting: the keyboard must be in a text box of the typing app. If not, put it back
+        (16 Dec 02:29: three phrases were 'typed' while nothing had focus and silently vanished)."""
+        from actions import focused_field
+        f = focused_field()
+        if f.get("app") == self.typing_proc and f.get("role") in ("AXTextArea", "AXTextField", "AXComboBox"):
+            return True
+        log(f"typing: keyboard is in {f.get('app')!r}/{f.get('role')!r}, not a text box; refocusing")
+        try:
+            self._refocus()
+        except Exception as e:
+            log(f"typing: refocus failed: {e}")
+        f = focused_field()
+        return f.get("app") == self.typing_proc and f.get("role") in ("AXTextArea", "AXTextField", "AXComboBox")
+
     def _typing_expired(self) -> bool:
         """Typing ends by itself: TYPING_IDLE of silence while dictating, POST_SEND_IDLE after a send."""
         if self.mode != "typing":
@@ -698,6 +720,12 @@ class Brain:
                         log("draft waiting for send/clear/stop (say Jadoo for anything else)")
                         return {"ok": True, "mode": self.mode, "handled": False}
                     log("draft open; treating the phrase as a command")
+                again = fast_plan(drafting.normalise(rest if woke else text), {})
+                if again and again[0]["action"] == "start_typing" and len(text.split()) <= 4:
+                    # "Paradev type" said while typing: put the cursor back in the box, never type the words
+                    self.last_typing = time.time()
+                    log(f"typing: refocus ({self._refocus()})")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["refocused"]}
                 if not woke and not self.draft_only:
                     if self.typing_proc and front_process() != self.typing_proc:
                         self.mode = "command"  # the owner switched apps: never type into the wrong one
@@ -718,6 +746,10 @@ class Brain:
                         press_keys("delete")  # "comma": attach to the word before ("Sleep," not "Sleep ,")
                         type_text(chunk + " ")
                     else:
+                        if not self._ready_to_type():
+                            say(f"I can't type into {self.typing_proc or 'that app'}")
+                            self.mode = "command"
+                            return {"ok": False, "mode": self.mode, "handled": True, "error": "no text box focused"}
                         parts = re.split(r"\s*\n\s*", chunk)  # "new line" said mid-sentence
                         for i, part in enumerate(parts):
                             if i:

@@ -133,6 +133,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 
 37. **"Jadoo, stop" left the island listening.** Outside typing it only paused Spotify, then opened the 20 s follow-up window, and ambient listening carried on. Now any stop phrase ("stop", "Jadoo stop", "stop Jadoo", "bas", "close"…), in command or typing mode, means go away: stop the agent, pause music, close the island, no follow-up, and ambient listening is off until a phrase with "Jadoo" (`quiet` flag; `/health` reports always=false meanwhile). "Stop the music" is still just a pause.
 
+38. **"Paradev type" then nothing appeared (16 Dec 02:29).** The paste mechanism worked (checked), but Jadoo pasted without knowing where the keyboard was and logged "typed" anyway; a background press on the prompt doesn't always move the keyboard there. Now: before every dictated phrase Jadoo reads the focused element (front app + role); if it isn't a text box of the typing app it re-focuses (Paradev: the prompt, with a real foreground click if the background press didn't take) and only then pastes; if it still can't, it says "I can't type into …" instead of pretending. "Paradev type" said while already typing re-focuses instead of being typed. Tests no longer write into the real log.
+
 ## Permissions
 
 Jadoo: Microphone, Speech Recognition, Accessibility. Python (the brain): Accessibility, Automation → System Events. cua-driver (agent): Accessibility, Screen Recording. Dictation on.
