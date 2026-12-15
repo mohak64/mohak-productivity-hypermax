@@ -252,6 +252,7 @@ final class Listener: NSObject {
             let listen = obj["listen"] as? Double ?? 0
             let always = obj["always"] as? Bool ?? false
             if let rows = obj["tasks"] as? [[String: Any]] { overlay?.tasks(rows) }
+            if let pos = obj["island"] as? String { overlay?.position(pos) }
             if let st = obj["status"] as? [String: Any], let s = st["state"] as? String {
                 let txt = st["text"] as? String ?? ""
                 if s == "idle" && listen > 0 && m == "command" { overlay?.set("listening", "Listening… (no need to say Jadoo)") }

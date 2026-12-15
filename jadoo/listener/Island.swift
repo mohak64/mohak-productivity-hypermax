@@ -21,6 +21,7 @@ final class IslandModel: ObservableObject {
     var hasNotch = true
     var notchWidth: CGFloat = 190
     var notchHeight: CGFloat = 32
+    @Published var atBottom = false  // the layout flips when this changes
 }
 
 struct TaskRow: Identifiable, Equatable {
@@ -145,32 +146,35 @@ struct IslandView: View {
         let card = m.state == "confirming"
         let w: CGFloat = expanded ? (card ? 480 : 440) : m.notchWidth
         let h: CGFloat = expanded ? (card ? 112 : (m.text.count > 46 ? 78 : 62)) : m.notchHeight
-        VStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: expanded ? 26 : m.notchHeight / 2, style: .continuous)
-                    .fill(Color.black)
-                    .shadow(color: colors[0].opacity(expanded ? 0.45 : 0), radius: 22, y: 6)
-                if expanded {
-                    Rim(colors: colors, radius: 26).opacity(0.85)
-                    content(colors: colors, card: card)
-                        .padding(.horizontal, 16)
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                }
+        let capsule = ZStack {
+            RoundedRectangle(cornerRadius: expanded ? 26 : m.notchHeight / 2, style: .continuous)
+                .fill(Color.black)
+                .shadow(color: colors[0].opacity(expanded ? 0.45 : 0), radius: 22, y: 6)
+            if expanded {
+                Rim(colors: colors, radius: 26).opacity(0.85)
+                content(colors: colors, card: card)
+                    .padding(.horizontal, 16)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
-            .frame(width: w, height: h)
-            .opacity(expanded || m.hasNotch ? 1 : 0)
-            .animation(.spring(response: 0.42, dampingFraction: 0.74), value: expanded)
-            .animation(.spring(response: 0.42, dampingFraction: 0.8), value: m.state)
-
-            if !m.tasks.isEmpty {
-                VStack(spacing: 5) {
-                    ForEach(m.tasks) { t in taskRow(t) }
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(width: w, height: h)
+        .opacity(expanded || m.hasNotch ? 1 : 0)
+        .animation(.spring(response: 0.42, dampingFraction: 0.74), value: expanded)
+        .animation(.spring(response: 0.42, dampingFraction: 0.8), value: m.state)
+        let taskList = VStack(spacing: 5) { ForEach(m.tasks) { t in taskRow(t) } }
+            .transition(.move(edge: m.atBottom ? .bottom : .top).combined(with: .opacity))
+        VStack(spacing: 8) {
+            if m.atBottom {  // at the bottom of the screen: tasks above the island, everything sits on the edge
+                Spacer(minLength: 0)
+                if !m.tasks.isEmpty { taskList }
+                capsule
+            } else {
+                capsule
+                if !m.tasks.isEmpty { taskList }
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: m.atBottom ? .bottom : .top)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: m.tasks)
     }
 
@@ -308,18 +312,33 @@ final class Overlay {
 
     /// The island lives on the built-in (notched) screen when idle, and on the screen with the
     /// mouse when something happens, so it appears where you are looking.
+    /// "top" (the notch, default) or "bottom" ("Jadoo, move yourself to the bottom": out of the way
+    /// of work at the top of the screen; shown only while Jadoo is busy, never as an idle capsule).
+    private(set) var atBottom = false
+
+    func position(_ where_: String) {
+        let bottom = where_ == "bottom"
+        if bottom == atBottom { return }
+        DispatchQueue.main.async {
+            self.atBottom = bottom
+            self.model.atBottom = bottom
+            self.place(active: self.model.state != "idle")
+        }
+    }
+
     private func place(active: Bool = false) {
         let screens = NSScreen.screens
         let notched = screens.first(where: { $0.safeAreaInsets.top > 0 })
         let mouse = NSEvent.mouseLocation
         let target = active ? (screens.first(where: { $0.frame.contains(mouse) }) ?? notched ?? screens[0]) : (notched ?? screens[0])
-        model.hasNotch = target.safeAreaInsets.top > 0
+        model.hasNotch = target.safeAreaInsets.top > 0 && !atBottom
         if model.hasNotch, let l = target.auxiliaryTopLeftArea, let r = target.auxiliaryTopRightArea {
             model.notchWidth = max(120, r.minX - l.maxX) + 4
             model.notchHeight = target.safeAreaInsets.top
         }
         let f = target.frame
-        panel.setFrame(NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height, width: size.width, height: size.height), display: true)
+        let y = atBottom ? target.visibleFrame.minY + 6 : f.maxY - size.height  // bottom: just above the Dock
+        panel.setFrame(NSRect(x: f.midX - size.width / 2, y: y, width: size.width, height: size.height), display: true)
         glow.setFrame(f, display: true)
     }
 

@@ -352,6 +352,23 @@ class SlackActivity(unittest.TestCase):
                          "DM from Mohd Haider Raza")
 
 
+class IslandAndTasks(unittest.TestCase):
+    def test_phrases(self):
+        self.assertEqual(fastpath.fast_plan("clear tasks", {}), [{"action": "dismiss_tasks"}])
+        self.assertEqual(fastpath.fast_plan("move yourself to the bottom", {}), [{"action": "island_position", "where": "bottom"}])
+        self.assertNotEqual(fastpath.fast_plan("move it to the bottom", {}), [{"action": "island_position", "where": "bottom"}])
+
+    def test_dismiss_keeps_a_working_agent(self):
+        import tasks as tasks_mod
+        with mock.patch.object(tasks_mod, "FILE", TMP / "tasks-dismiss.json"):
+            t = tasks_mod.Tasks()
+            t.items = []
+            a = t.add("agent", "clicking something")              # really working: stays
+            s = t.add("cx_session", "Activity 1 (Claude in Cursor)")  # stuck "running" for days: goes
+            self.assertEqual(t.dismiss(), 1)
+            self.assertEqual([r["id"] for r in t.visible()], [a])
+
+
 class Clipboard(unittest.TestCase):
     def test_phrases(self):
         self.assertEqual(fastpath.fast_plan("clipboard history", {}), [{"action": "clipboard_history"}])

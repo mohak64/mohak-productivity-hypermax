@@ -170,6 +170,7 @@ class Brain:
         self.planner = Planner()
         self.mode = "command"          # or "typing"
         self.followup_until = 0.0
+        self.island = "top"            # where the floating island sits: "top" (notch) or "bottom"
         self.always = True             # ambient: act on the owner's own voice without "Jadoo" (needs a voiceprint)
         self.fragment: dict | None = None   # last phrase that meant nothing (maybe half a sentence)
         self.status = {"state": "idle", "text": "", "at": 0.0}  # what the floating bar shows
@@ -241,9 +242,16 @@ class Brain:
             try:
                 from actions import cx_issues
                 drafted = {i["jira"] for i in cx_issues() if i.get("status") == "drafted"}
+                from actions import ACT_STATE
+                act_saved = ACT_STATE.stat().st_mtime if ACT_STATE.exists() else 0
                 for task in self.tasks.active("cx_session"):
                     if task.get("jira") in drafted:
                         self.tasks.update(task["id"], "done", "draft ready: say 'issue " + task["jira"][-3:] + "'")
+                    elif not task.get("jira") and act_saved > task["started"]:
+                        # an Activity session saved its drafts (14–16 Dec: these stayed "running" for days)
+                        self.tasks.update(task["id"], "done", "drafts ready: say 'open the draft'")
+                    elif time.time() - task["started"] > 45 * 60:
+                        self.tasks.update(task["id"], "done", "still open in its Cursor terminal")
                 for r in routines.due():
                     for _ in range(24):
                         if self.mode == "command":
@@ -445,7 +453,7 @@ class Brain:
         self.status = {"state": state, "text": text[:160], "at": time.time()}
 
     def save_state(self) -> None:
-        STATE_FILE.write_text(json.dumps({"at": time.time(), "mode": self.mode, "always": self.always,
+        STATE_FILE.write_text(json.dumps({"at": time.time(), "mode": self.mode, "always": self.always, "island": self.island,
                                           "typing_proc": self.typing_proc,
                                           "draft_only": self.draft_only, "last_typing": self.last_typing}))
 
@@ -456,6 +464,7 @@ class Brain:
         except (OSError, json.JSONDecodeError):
             return
         self.always = s.get("always", True)
+        self.island = s.get("island", "top")
         if s.get("mode") == "typing" and time.time() - s.get("at", 0) < TYPING_IDLE:
             self.mode, self.typing_proc, self.draft_only = "typing", s.get("typing_proc", ""), s.get("draft_only", False)
             self.last_typing = time.time()
@@ -884,6 +893,14 @@ class Brain:
                             say(f"No running task {n}")
                             results[-1] = f"no running task {n}"
                         continue
+                    if a["action"] == "dismiss_tasks":
+                        n = self.tasks.dismiss()
+                        log(f"dismissed {n} task rows")
+                        continue
+                    if a["action"] == "island_position":
+                        self.island = "bottom" if str(a.get("where", "")).lower().startswith("b") else "top"
+                        log(f"island moved to the {self.island}")
+                        continue
                     if a["action"] == "slack_activity":
                         what = results[-1].split(": ", 1)[-1]
                         self.tasks.add("cx_session", f"Activity {a.get('n', 1)}: {what} (Claude in Cursor)")
@@ -978,7 +995,7 @@ def serve() -> None:
                     st = {"state": "idle", "text": ""}
                 return self._send(200, {"ok": True, "mode": brain.mode, "status": st, "tasks": brain.tasks.visible(),
                                          "listen": max(0.0, round(brain.followup_until - time.time(), 1)),
-                                         "always": brain.ambient_active()})
+                                         "always": brain.ambient_active(), "island": brain.island})
             self._send(404, {"ok": False})
 
         def do_POST(self):

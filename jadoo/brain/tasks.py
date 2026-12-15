@@ -53,6 +53,21 @@ class Tasks:
                         t["started"] = time.time()
             self._save()
 
+    def dismiss(self) -> int:
+        """"clear tasks": everything off the island except a screen-agent task that is really working.
+        Claude sessions in Cursor keep running there; only their rows go."""
+        n, now = 0, time.time()
+        with self.lock:
+            for t in self.items:
+                if t["state"] in ACTIVE and not (t["kind"] == "agent" and t["state"] == "running"):
+                    t.update(state="done" if t["kind"] != "agent" else "cancelled", result="dismissed", ended=now - 3600)
+                    n += 1
+                elif t["ended"] and now - t["ended"] < 3600:
+                    t["ended"] = now - 3600  # finished rows: out of the 90 s "recently done" window
+                    n += 1
+            self._save()
+        return n
+
     def get(self, tid: int) -> dict | None:
         return next((t for t in self.items if t["id"] == tid), None)
 

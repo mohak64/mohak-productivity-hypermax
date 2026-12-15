@@ -946,6 +946,14 @@ def restart_self() -> str:
     return "restarting"
 
 
+def dismiss_tasks() -> str:
+    return "cleared the task list"  # the brain does it
+
+
+def island_position(where: str = "top") -> str:
+    return f"island at the {'bottom' if str(where).lower().startswith('b') else 'top'}"
+
+
 def listen_mode(on: bool | str = True, **_: object) -> str:
     return "always listening" if str(on).lower() in ("true", "1", "on") else "wake word only"  # the brain flips it
 
@@ -990,7 +998,7 @@ ACTIONS = {
     "move_window": move_window, "window_size": window_size, "menu_click": menu_click,
     "press_keys": press_keys, "type_text": type_text, "start_typing": start_typing,
     "open_url": open_url, "say": say, "slack_message": slack_message, "agent_task": agent_task,
-    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "slack_do": slack_do, "slack_activity": slack_activity, "clipboard_history": clipboard_history, "clipboard_paste": clipboard_paste, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
+    "media": media, "cursor_claude": cursor_claude, "cx_issue": cx_issue, "gold_cx": gold_cx, "pagerduty": pagerduty, "slack_mention": slack_mention, "slack_do": slack_do, "slack_activity": slack_activity, "dismiss_tasks": dismiss_tasks, "island_position": island_position, "clipboard_history": clipboard_history, "clipboard_paste": clipboard_paste, "beekeeper_connect": beekeeper_connect, "beekeeper_query": beekeeper_query, "polish_text": polish_text, "listen_mode": listen_mode,
     "tasks_status": tasks_status, "cancel_task": cancel_task,
 }
 

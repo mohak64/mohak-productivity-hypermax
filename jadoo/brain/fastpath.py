@@ -247,6 +247,13 @@ def fast_plan(command: str, context: dict) -> list[dict] | None:
     if m:
         return [{"action": "clipboard_paste", "n": ORD[m.group(1)]}]
 
+    # the floating island: clear its task list, move it out of the way
+    if re.fullmatch(r"(?:clear|hide|dismiss|remove|close)(?: all| the| my)* (?:tasks?|task list|activities|activity list|list)", c):
+        return [{"action": "dismiss_tasks"}]
+    m = re.fullmatch(r"(?:(?:move|put|take|shift) (?:yourself|jadoo|the island|island|you)|go) (?:to )?(?:the )?(bottom|top|down|up)(?: of the screen)?", c)
+    if m:
+        return [{"action": "island_position", "where": "bottom" if m.group(1) in ("bottom", "down") else "top"}]
+
     # Slack Activity item N -> Claude ("check activity number 2", "second activity", "activity 3")
     ORDN = {"first": 1, "1st": 1, "one": 1, "second": 2, "2nd": 2, "two": 2, "to": 2, "third": 3, "3rd": 3, "three": 3,
             "fourth": 4, "4th": 4, "four": 4, "for": 4, "fifth": 5, "5th": 5, "five": 5, "sixth": 6, "six": 6}
