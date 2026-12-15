@@ -20,7 +20,9 @@ import uuid
 from pathlib import Path
 
 HOME = Path.home() / ".jadoo"
-AGENT_MODEL = os.environ.get("JADOO_AGENT_MODEL", "sonnet")  # measured: 1.8 s/step vs 2.8 s on Opus; "" = Claude Code default
+from models import claude_bin, model  # noqa: E402
+
+AGENT_MODEL = os.environ.get("JADOO_AGENT_MODEL") or model("agent")  # measured: 1.8 s/step vs 2.8 s on Opus; "" = Claude Code default
 WORKDIR = HOME / "agent"
 BRAIN = Path(__file__).resolve().parent
 
@@ -94,7 +96,7 @@ class Agent:
         return self.proc is not None and self.proc.poll() is None
 
     def _args(self, resume: bool) -> list[str]:
-        claude = shutil.which("claude")
+        claude = claude_bin()
         if not claude:
             raise RuntimeError("Claude Code CLI ('claude') not found")
         args = [claude, "-p", "--output-format", "json", "--effort", "low", *(["--model", AGENT_MODEL] if AGENT_MODEL else []),

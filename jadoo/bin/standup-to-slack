@@ -28,10 +28,12 @@ CLAUDE="$HOME/.local/bin/claude"  # the real CLI (a terminal's PATH may hold an 
 [[ -x "$CLAUDE" ]] || CLAUDE="$(command -v claude)"
 # Slack: read-only (to check which drafts were really sent) + send, which the skill uses only for the owner's own DM
 TOOLS='Read,Grep,Glob,Write,Bash(python3:*),Bash(gh pr view:*),Bash(gh search:*),Bash(grep:*),Bash(date:*),Bash(mkdir:*),mcp__claude_ai_Slack__slack_read_channel,mcp__claude_ai_Slack__slack_read_thread,mcp__claude_ai_Slack__slack_search_public_and_private,mcp__claude_ai_Slack__slack_send_message'
+# model: ~/.jadoo/models.json "standup" if set, else Sonnet (never the Opus default: overkill here)
+MODEL=$(/usr/bin/python3 -c "import json,os; print(json.load(open(os.path.expanduser('~/.jadoo/models.json'))).get('standup') or 'sonnet')" 2>/dev/null || echo sonnet)
 cd "$HOME" || exit 1
 unset ELECTRON_RUN_AS_NODE
 SCRATCH="$HOME/.jadoo/standup-tmp" /usr/bin/caffeinate -i -s \
-  "$CLAUDE" -p --allowedTools "$TOOLS" --output-format text -- "standup to slack"
+  "$CLAUDE" -p --model "$MODEL" --allowedTools "$TOOLS" --output-format text -- "standup to slack"
 code=$?
 echo "=== $(date '+%H:%M:%S') done (exit $code)"
 exit $code

@@ -144,6 +144,16 @@ def plan_risk(a: dict, front_app: str) -> str | None:
     return None
 
 
+REFUSAL = re.compile(r"\b(can't|cannot|can not|couldn't|could not|unable|not able|isn't in|not in your|don't have|do not have|"
+                     r"no way to|not sure (?:what|which|how))\b", re.I)
+
+
+def refuses(actions: list[dict]) -> bool:
+    """A plan that is only a spoken "I can't …" (Haiku gives up on things Jadoo can do)."""
+    return bool(actions) and all(a.get("action") == "say" for a in actions) and \
+        any(REFUSAL.search(a.get("text", "")) for a in actions)
+
+
 def woke_stop(text: str) -> bool:
     woke, rest = strip_wake(text)
     return woke and re.sub(r"[^a-z ]", "", rest.lower()).strip() in ("stop", "stop it", "cancel", "abort", "enough")
@@ -178,7 +188,8 @@ def wake_leads(text: str) -> bool:
 
 class Brain:
     def __init__(self):
-        self.planner = Planner()
+        self.planner = Planner()                     # Haiku: fast, for everyday commands
+        self.planner_hard = Planner(job="planner_hard")  # Sonnet: only when Haiku refuses (starts on first use)
         self.mode = "command"          # or "typing"
         self.followup_until = 0.0
         self.island = "top"            # where the floating island sits: "top" (notch) or "bottom"
@@ -225,7 +236,8 @@ class Brain:
         tid = self.tasks.add(skill.replace(" ", "_"), label)
         try:
             env = {k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"}
-            subprocess.run([shutil.which("claude") or "claude", "-p", "--output-format", "json",
+            from models import claude_bin, model
+            subprocess.run([claude_bin(), "-p", "--model", model("triage"), "--output-format", "json",
                             "--allowedTools", CX_TOOLS + ",Write,Bash(mkdir:*)", "--", skill],
                            cwd=CX_REPO, capture_output=True, text=True, timeout=300, env=env)
             issues = cx_issues(state)
@@ -887,6 +899,12 @@ class Brain:
                 ctx = dict(ctx, screen=screen_snapshot(), recent=self.recent.text(), addressed=addressed)
                 try:
                     actions = self.planner.plan(claude_text, ctx)
+                    if addressed and refuses(actions):
+                        # Haiku said it can't: one second opinion from Sonnet before telling the owner no
+                        log(f"planner: Haiku refused ({actions[0].get('text', '')[:80]!r}); asking Sonnet")
+                        better = self.planner_hard.plan(claude_text, ctx)
+                        if better and not refuses(better):
+                            actions, how = better, "claude (sonnet)"
                 except PlannerError as e:
                     log(f"planner error for {rest!r}: {e}")
                     say("Sorry, I couldn't think")

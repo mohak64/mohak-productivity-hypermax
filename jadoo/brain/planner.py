@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from pathlib import Path
 import subprocess
 import time
 
@@ -31,7 +32,7 @@ ACTION_SCHEMA = {
                     "action": {"type": "string", "enum": ACTION_NAMES},
                     "app": {"type": "string"},
                     "target": {"type": "string", "enum": ["monitor", "laptop"]},
-                    "mode": {"type": "string", "enum": ["full_screen", "maximize", "left", "right", "top", "bottom",
+                    "mode": {"type": "string", "enum": ["full_screen", "maximize", "center", "left", "right", "top", "bottom",
                                                         "top_left", "top_right", "bottom_left", "bottom_right"]},
                     "path": {"type": "array", "items": {"type": "string"}},
                     "keys": {"type": "string"},
@@ -64,7 +65,8 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - move_window {target: monitor|laptop, app?}: move a window to the external monitor or the laptop screen
   (maximized). Without app it moves the frontmost window.
 - window_size {mode, app?}: full_screen = macOS full screen; maximize = fill the screen but keep the
-  Dock visible; center = smaller (2/3 of the screen) and centred ("make it smaller", "normal size",
+  Dock visible; center = SMALLER / "make it small" / "normal size" / "not full" (2/3 of the screen, centred)
+  — so "make X smaller" is always window_size center, never a refusal; center = smaller (2/3 of the screen) and centred ("make it smaller", "normal size",
   "centre it"): never use agent_task for resizing; left/right/top/bottom = that half of the window's current screen; top_left etc. =
   quarters. To arrange several apps ("Slack on the left of the monitor, Chrome on the right") use
   move_window to the screen first, then window_size with the half, for each app.
@@ -105,7 +107,9 @@ Actions (use exact app names from running_apps when the app is running; otherwis
 - slack_message {to, text, dictate?}: "open leave tracker on Slack and type a message" = slack_message
   with text "" and dictate true (it opens the channel, even one not in contacts, and everything he says
   next is typed there until he says send). "open chat with X" / "chat with X" = slack_message with text ""
-  and NO dictate: just open it. Never ⌘K + typing a name + Enter. Never an agent_task for opening a Slack channel or typing a message. Otherwise:
+  and NO dictate: just open it. Never ⌘K + typing a name + Enter. `to` may be ANY person or channel name
+  he says (e.g. "leave tracker") even if it is not in the contacts list: Jadoo finds it with Slack's own
+  search — never refuse because a name isn't a saved contact. Never an agent_task for opening a Slack channel or typing a message. Otherwise:
   draft a Slack message to a person or channel from the contacts list (use
   the contact's name as "to"; "text" is exactly what the owner wants to say, cleaned of filler words but not
   reworded). It is only typed, not sent: the owner says "send" afterwards. Use for "message X", "tell X
@@ -183,11 +187,12 @@ class PlannerError(RuntimeError):
     pass
 
 
-def _claude_args(streaming: bool, effort: str) -> list[str]:
-    claude = shutil.which("claude")
-    if not claude:
-        raise PlannerError("Claude Code CLI ('claude') not found on PATH")
-    args = [claude, "-p", "--no-session-persistence", "--strict-mcp-config", "--tools", "",
+def _claude_args(streaming: bool, effort: str, job: str = "planner") -> list[str]:
+    from models import claude_bin, model
+    claude = claude_bin()
+    if not shutil.which(claude) and not Path(claude).exists():
+        raise PlannerError("Claude Code CLI ('claude') not found")
+    args = [claude, "-p", "--model", model(job), "--no-session-persistence", "--strict-mcp-config", "--tools", "",
             "--setting-sources", "", "--effort", effort,
             "--system-prompt", SYSTEM_PROMPT, "--json-schema", json.dumps(ACTION_SCHEMA)]
     if streaming:
@@ -246,15 +251,16 @@ class Planner:
     MAX_TURNS = 40
     IDLE_RESET = 600
 
-    def __init__(self, effort: str = "low"):
+    def __init__(self, effort: str = "low", job: str = "planner"):
         self.effort = effort
+        self.job = job  # models.py: "planner" (Haiku) or "planner_hard" (Sonnet)
         self.proc: subprocess.Popen | None = None
         self.turns = 0
         self.last_used = 0.0
 
     def _start(self) -> None:
         self.close()
-        self.proc = subprocess.Popen(_claude_args(True, self.effort), stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen(_claude_args(True, self.effort, self.job), stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
         self.turns = 0
 

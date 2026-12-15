@@ -489,7 +489,8 @@ def polish_text() -> str:
     cc = [l for l in lines if re.match(r"\s*cc\b", l, re.I)]
     body = "\n".join(l for l in lines if l not in cc).strip()
     env = {k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"}
-    out = subprocess.run([shutil.which("claude") or "claude", "-p", "--model", "sonnet", "--tools", "",
+    from models import claude_bin, model
+    out = subprocess.run([claude_bin(), "-p", "--model", model("polish"), "--tools", "",
                           "--setting-sources", "", "--no-session-persistence", POLISH_PROMPT + body],
                          capture_output=True, text=True, timeout=60, env=env)
     fixed = out.stdout.strip()
@@ -889,7 +890,9 @@ def cursor_claude(prompt: str, folder: str = str(CX_REPO)) -> str:
     _osascript(_NEW_TERMINAL_JS, "JavaScript", proc)
     time.sleep(1.5)  # the new terminal takes focus
     import shlex  # single-quoted: nothing in the prompt can be expanded by the shell ($, `, ")
-    type_text(f"cd {shlex.quote(folder)} && claude --allowedTools {shlex.quote(CX_TOOLS)} -- {shlex.quote(prompt)}", press_enter=True)
+    from models import model
+    type_text(f"cd {shlex.quote(folder)} && claude --model {shlex.quote(model('session'))} "
+              f"--allowedTools {shlex.quote(CX_TOOLS)} -- {shlex.quote(prompt)}", press_enter=True)
     return f"Cursor terminal: claude {prompt!r}"
 
 

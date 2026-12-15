@@ -410,6 +410,24 @@ class StopTyping(unittest.TestCase):  # 14–16 Dec: "Stop Jadoo", "Close", "Cha
         self.assertFalse(b._typing_expired())         # still dictating: 5 min allowed
 
 
+class ModelChoice(unittest.TestCase):
+    def test_defaults_are_small(self):
+        import models
+        with mock.patch.object(models, "OVERRIDES", TMP / "no-models.json"):
+            self.assertEqual(models.model("planner"), "haiku")
+            self.assertEqual(models.model("session"), "sonnet")
+            self.assertNotIn("opus", {models.model(j) for j in models.DEFAULTS})
+
+    def test_refusal_goes_to_sonnet(self):
+        self.assertTrue(server.refuses([{"action": "say", "text": "Leave tracker isn't in your Slack contacts, so I can't."}]))
+        self.assertFalse(server.refuses([{"action": "say", "text": "It's 6:41 AM in Dubai."}]))
+
+    def test_schema_offers_every_window_mode(self):  # "center" was missing from 14 to 16 Dec
+        import planner
+        modes = planner.ACTION_SCHEMA["properties"]["actions"]["items"]["properties"]["mode"]["enum"]
+        self.assertIn("center", modes)
+
+
 class Clipboard(unittest.TestCase):
     def test_phrases(self):
         self.assertEqual(fastpath.fast_plan("clipboard history", {}), [{"action": "clipboard_history"}])

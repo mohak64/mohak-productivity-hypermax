@@ -135,6 +135,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 
 38. **"Paradev type" then nothing appeared (16 Dec 02:29).** The paste mechanism worked (checked), but Jadoo pasted without knowing where the keyboard was and logged "typed" anyway; a background press on the prompt doesn't always move the keyboard there. Now: before every dictated phrase Jadoo reads the focused element (front app + role); if it isn't a text box of the typing app it re-focuses (Paradev: the prompt, with a real foreground click if the background press didn't take) and only then pastes; if it still can't, it says "I can't type into …" instead of pretending. "Paradev type" said while already typing re-focuses instead of being typed. Tests no longer write into the real log.
 
+39. **Models: smallest that does the job** (owner's rule; Claude Code's default here is Opus 5.5, which every unnamed call used). `brain/models.py`: planner **Haiku** (re-planned once by **Sonnet** only when Haiku's answer is a refusal), grammar fix Haiku, screen agent / Gold CX + PagerDuty triage / Cursor investigation sessions / daily standup **Sonnet**; override per job in `~/.jadoo/models.json` or `JADOO_MODEL_<JOB>`. All calls use the real CLI `~/.local/bin/claude`. Checking Haiku found a bug no model could get round: `center` ("smaller") was missing from the planner schema's window modes.
+
 ## Permissions
 
 Jadoo: Microphone, Speech Recognition, Accessibility. Python (the brain): Accessibility, Automation → System Events. cua-driver (agent): Accessibility, Screen Recording. Dictation on.
