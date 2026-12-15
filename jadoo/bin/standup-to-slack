@@ -27,7 +27,7 @@ for i in {1..24}; do /sbin/ping -c1 -t2 slack.com >/dev/null 2>&1 && break; slee
 CLAUDE="$HOME/.local/bin/claude"  # the real CLI (a terminal's PATH may hold an app's wrapper)
 [[ -x "$CLAUDE" ]] || CLAUDE="$(command -v claude)"
 # Slack: read-only (to check which drafts were really sent) + send, which the skill uses only for the owner's own DM
-TOOLS='Read,Grep,Glob,Write,Bash(python3:*),Bash(gh pr view:*),Bash(grep:*),Bash(date:*),Bash(mkdir:*),mcp__claude_ai_Slack__slack_read_channel,mcp__claude_ai_Slack__slack_read_thread,mcp__claude_ai_Slack__slack_search_public_and_private,mcp__claude_ai_Slack__slack_send_message'
+TOOLS='Read,Grep,Glob,Write,Bash(python3:*),Bash(gh pr view:*),Bash(gh search:*),Bash(grep:*),Bash(date:*),Bash(mkdir:*),mcp__claude_ai_Slack__slack_read_channel,mcp__claude_ai_Slack__slack_read_thread,mcp__claude_ai_Slack__slack_search_public_and_private,mcp__claude_ai_Slack__slack_send_message'
 cd "$HOME" || exit 1
 unset ELECTRON_RUN_AS_NODE
 SCRATCH="$HOME/.jadoo/standup-tmp" /usr/bin/caffeinate -i -s \
