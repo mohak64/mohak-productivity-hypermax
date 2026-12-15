@@ -129,6 +129,8 @@ Private, never in the repo: `~/.jadoo/` holds the token, logs, contacts, voicepr
 
 35. **Finished Activity sessions stayed "running" on the island for days** (tasks 90, 93, 95): Gold CX sessions are closed when their draft appears, Activity sessions had no such signal. Now they finish when `~/.jadoo/activity.json` is saved after they started, and any Claude-in-Cursor session leaves the island after 45 min. "Jadoo, clear tasks" clears the list (a screen-agent task that is really working stays); "Jadoo, move yourself to the bottom / top" moves the island (bottom: above the Dock, tasks above it, nothing shown while idle).
 
+36. **"Stop Jadoo" was typed and the typing banner never went away.** Only a leading "Jadoo" made a command, so "Stop Jadoo", "Close" and the misheard "Charu stop" were dictated; after "send" typing mode lasted 5 min. Now any short stop phrase ends typing with Jadoo's name anywhere ("stop", "stop Jadoo", "close", "stop listening", "exit", "done", "bas", "ruk ja", "band karo", or one word + "stop"), the island closes at once, and after a send typing ends after 30 s of silence (checked every 10 s, not only when speech arrives). Longer sentences that contain "stop"/"close" are still typed.
+
 ## Permissions
 
 Jadoo: Microphone, Speech Recognition, Accessibility. Python (the brain): Accessibility, Automation → System Events. cua-driver (agent): Accessibility, Screen Recording. Dictation on.

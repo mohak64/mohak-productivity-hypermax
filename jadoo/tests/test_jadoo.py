@@ -379,6 +379,23 @@ class StandupRoutine(unittest.TestCase):
         self.assertEqual(fastpath.fast_plan("stop the daily standup", {}), [{"action": "schedule_standup", "off": True}])
 
 
+class StopTyping(unittest.TestCase):  # 14–16 Dec: "Stop Jadoo", "Close", "Charu stop" were typed
+    def test_stop_phrases(self):
+        for s in ("Stop Jadoo", "Jadoo stop", "Close", "Charu stop", "stop listening", "bas", "ruk ja", "Done."):
+            self.assertTrue(server.asks_stop(s), s)
+
+    def test_dictation_is_not_stop(self):
+        for s in ("we need to stop the deployment", "close the ticket after review", "the bus stop is near"):
+            self.assertFalse(server.asks_stop(s), s)
+
+    def test_typing_ends_soon_after_send(self):
+        b = server.Brain.__new__(server.Brain)
+        b.mode, b.last_typing, b.sent_at = "typing", time.time() - 40, time.time() - 40
+        self.assertTrue(b._typing_expired())          # 40 s after a send
+        b.sent_at = 0
+        self.assertFalse(b._typing_expired())         # still dictating: 5 min allowed
+
+
 class Clipboard(unittest.TestCase):
     def test_phrases(self):
         self.assertEqual(fastpath.fast_plan("clipboard history", {}), [{"action": "clipboard_history"}])

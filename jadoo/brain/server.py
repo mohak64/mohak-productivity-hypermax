@@ -46,7 +46,18 @@ ENROLL_IDLE = 60      # enrollment mode ends by itself after this long without a
 ECHO_WINDOW = 10      # seconds after Jadoo speaks during which hearing the same words is its own echo
 SEND_WORDS = {"send", "send it", "send that", "enter", "press enter", "hit enter", "submit", "go", "send now",
               "bhej do", "bhejo", "bhej de", "bhej", "send kar do", "send karo", "save", "save it", "save that"}
-STOP_WORDS = {"stop", "stop typing", "cancel", "done typing", "exit typing", "stop it"}
+STOP_WORDS = {"stop", "stop typing", "cancel", "done typing", "exit typing", "stop it", "close", "close it", "exit",
+              "stop listening", "go away", "done", "that's all", "thats all", "that's it", "thats it", "quit",
+              "bas", "bas karo", "ruk", "ruk ja", "ruko", "band karo", "band kar do", "chup"}
+POST_SEND_IDLE = 30   # after "send" in a prompt box, typing mode (and its banner) ends after this much silence
+
+
+def asks_stop(text: str) -> bool:
+    """A short phrase that only means "stop": "stop", "stop Jadoo", "Jadoo, close", "bas", or one misheard
+    word + stop ("Charu stop"). Jadoo's name may be anywhere (14–16 Dec: "Stop Jadoo" and "Close" were typed)."""
+    words = re.sub(r"[^a-z' ]", " ", WAKE.sub(" ", text.lower())).split()
+    phrase = " ".join(words)
+    return phrase in STOP_WORDS or (len(words) == 2 and words[1] == "stop")
 CONFIRM_WORDS = {"confirm", "confirmed", "yes", "yes confirm", "yes do it", "do it", "go ahead", "yes go ahead",
                  "ok do it", "okay do it", "send it", "yes send it", "yes send", "approve", "proceed"}
 CANCEL_WORDS = {"no", "cancel", "stop", "dont", "do not", "no thanks", "abort", "never mind", "nevermind"}
@@ -235,11 +246,24 @@ class Brain:
             self.tasks.update(tid, "failed", str(e))
             say(f"{skill} failed")
 
+    def _typing_expired(self) -> bool:
+        """Typing ends by itself: TYPING_IDLE of silence while dictating, POST_SEND_IDLE after a send."""
+        if self.mode != "typing":
+            return False
+        just_sent = getattr(self, "sent_at", 0) >= self.last_typing - 1
+        return time.time() - self.last_typing > (POST_SEND_IDLE if just_sent else TYPING_IDLE)
+
     def _routine_loop(self) -> None:
         """Runs due routines as if the owner had said them; waits (up to 2 min) if Jadoo is busy."""
         while True:
             time.sleep(10)
             try:
+                if self._typing_expired():  # the banner closes on its own, without waiting for speech
+                    with self.lock:
+                        if self._typing_expired():
+                            self.mode = "command"
+                            self.set_status("idle")
+                            log("typing mode ended (idle)")
                 from actions import cx_issues
                 drafted = {i["jira"] for i in cx_issues() if i.get("status") == "drafted"}
                 from actions import ACT_STATE
@@ -584,7 +608,7 @@ class Brain:
                     say("Voice saved. I will only listen to you now.")
                 return {"ok": True, "mode": self.mode, "handled": True, "kept": kept,
                         "results": [f"sample {n}/{self.enroll_target}"]}
-            if self.mode == "typing" and time.time() - self.last_typing > TYPING_IDLE:
+            if self._typing_expired():
                 self.mode = "command"
                 log("typing mode ended (idle)")
             if self.mode == "typing":
@@ -602,6 +626,12 @@ class Brain:
                     return {"ok": False, "mode": self.mode, "handled": False, "error": "voice not recognised"}
                 # A phrase that is ONLY a control word acts on its own, with or without "Jadoo":
                 # people naturally just say "send" when done. Longer sentences are typed as usual.
+                if asks_stop(text):
+                    self.mode = "command"
+                    self.followup_until = 0.0
+                    self.set_status("idle")  # close the island, not just typing mode
+                    log("typing: stopped")
+                    return {"ok": True, "mode": self.mode, "handled": True, "results": ["stopped"]}
                 lowered = re.sub(r"[^a-z ]", "", rest.lower()).strip()
                 if lowered.split(" ", 1)[-1] in SEND_WORDS and len(lowered.split()) <= 4:
                     lowered = lowered.split(" ", 1)[-1]  # "Paradev bhej do", "ok send"
@@ -614,6 +644,7 @@ class Brain:
                         self.mode = "command"  # a chat message is done once sent
                     # A prompt box (Paradev, Cursor…): stay in typing mode, so the next thing said is the
                     # next prompt, typed in the same place. "stop" (or switching apps) ends it.
+                    self.sent_at = time.time()
                     log("typing: sent" + ("" if self.mode == "command" else "; still typing for the next prompt"))
                     return {"ok": True, "mode": self.mode, "handled": True, "results": ["sent"]}
                 if lowered in STOP_WORDS:
