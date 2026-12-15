@@ -3,7 +3,8 @@
 # "standup to slack" mode). Run by the LaunchAgent dev.hypermax.standup (installed by Jadoo:
 # "every day at 11:45, send my standup to Slack") or by hand / "send my standup now".
 #
-# - Runs at most once per day (IST), whoever starts it; `--force` sends again anyway.
+# - Skips if one was sent in the last 4 hours (a manual run at night doesn't eat the 11:45 one);
+#   `--force` sends again anyway.
 # - caffeinate keeps the Mac awake until Claude has finished (after a scheduled wake it would
 #   otherwise go back to sleep within seconds).
 # - Claude gets only the tools this needs: read session logs, check PRs, post to Slack.
@@ -14,11 +15,10 @@ mkdir -p "$HOME/.jadoo/standup-tmp"
 exec >>"$LOG" 2>&1
 echo "=== $(date '+%Y-%m-%d %H:%M:%S %Z') start ($*)"
 
-today=$(TZ=Asia/Kolkata date +%F)
 if [[ "${1:-}" != "--force" && -f "$STATE" ]]; then
-  last=$(/usr/bin/python3 -c "import json,sys,datetime as d; s=json.load(open(sys.argv[1])).get('last_sent','');
-print(d.datetime.fromisoformat(s.replace('Z','+00:00')).astimezone(d.timezone(d.timedelta(hours=5,minutes=30))).date() if s else '')" "$STATE" 2>/dev/null)
-  if [[ "$last" == "$today" ]]; then echo "already sent today ($today); skipping"; exit 0; fi
+  ago=$(/usr/bin/python3 -c "import json,sys,datetime as d; s=json.load(open(sys.argv[1])).get('last_sent','');
+print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(s.replace('Z','+00:00'))).total_seconds()) if s else 10**9)" "$STATE" 2>/dev/null || echo 1000000000)
+  if (( ago < 4 * 3600 )); then echo "sent $((ago / 60)) min ago; skipping"; exit 0; fi
 fi
 
 # Wait for the network after a wake (up to 2 min).
@@ -26,7 +26,8 @@ for i in {1..24}; do /sbin/ping -c1 -t2 slack.com >/dev/null 2>&1 && break; slee
 
 CLAUDE="$HOME/.local/bin/claude"  # the real CLI (a terminal's PATH may hold an app's wrapper)
 [[ -x "$CLAUDE" ]] || CLAUDE="$(command -v claude)"
-TOOLS='Read,Grep,Glob,Write,Bash(python3:*),Bash(gh pr view:*),Bash(grep:*),Bash(date:*),Bash(mkdir:*),mcp__claude_ai_Slack__slack_send_message'
+# Slack: read-only (to check which drafts were really sent) + send, which the skill uses only for the owner's own DM
+TOOLS='Read,Grep,Glob,Write,Bash(python3:*),Bash(gh pr view:*),Bash(grep:*),Bash(date:*),Bash(mkdir:*),mcp__claude_ai_Slack__slack_read_channel,mcp__claude_ai_Slack__slack_read_thread,mcp__claude_ai_Slack__slack_search_public_and_private,mcp__claude_ai_Slack__slack_send_message'
 cd "$HOME" || exit 1
 unset ELECTRON_RUN_AS_NODE
 SCRATCH="$HOME/.jadoo/standup-tmp" /usr/bin/caffeinate -i -s \
