@@ -645,7 +645,7 @@ def media(command: str, app: str | None = None) -> str:
 
 CX_STATE = Path.home() / ".jadoo" / "gold-cx.json"
 PD_STATE = Path.home() / ".jadoo" / "pagerduty.json"  # same shape, written by the private pagerduty skill
-CX_REPO = Path.home() / "aspora-workspace" / "wealth"
+CX_REPO = Path(os.environ.get("JADOO_CX_REPO", Path.home() / "workspace"))
 # Tools the per-issue Claude sessions may use without asking: reading Slack/files and saving a Slack
 # DRAFT. Anything else (DB queries, logs) Claude Code asks for in the terminal as usual.
 CX_TOOLS = ("mcp__claude_ai_Slack__slack_read_channel,mcp__claude_ai_Slack__slack_read_thread,"
