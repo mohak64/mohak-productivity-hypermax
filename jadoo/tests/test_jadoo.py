@@ -348,8 +348,8 @@ class SlackActivity(unittest.TestCase):
 
     def test_spoken_summary(self):
         import actions
-        self.assertEqual(actions.activity_summary("New mention from Chethan Chowdry in thread in #gold-cx: any update. At 1:15 PM."),
-                         "Chethan Chowdry in #gold-cx")
+        self.assertEqual(actions.activity_summary("New mention from John Smith in thread in #support: any update. At 1:15 PM."),
+                         "John Smith in #support")
         self.assertEqual(actions.activity_summary("New message from Jane Mary Doe in @Jane Mary Doe: Hi. At 4:11 PM."),
                          "DM from Jane Mary Doe")
 
