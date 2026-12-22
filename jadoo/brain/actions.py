@@ -851,7 +851,7 @@ def _activity_items(pid: int, wid: int) -> list[dict]:
 
 
 def activity_summary(label: str) -> str:
-    """Short spoken form: "Chethan Chowdry in #gold-cx"."""
+    """Short spoken form: "John Smith in #gold-cx"."""
     m = re.match(r"(?:New (?:message|mention) from |Reply, )?(.+?)(?: mentioned you)? in (?:thread in )?([#@]?[^:]+?):", label)
     if not m:
         return label[:60]
