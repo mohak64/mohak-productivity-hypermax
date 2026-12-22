@@ -350,8 +350,8 @@ class SlackActivity(unittest.TestCase):
         import actions
         self.assertEqual(actions.activity_summary("New mention from Chethan Chowdry in thread in #gold-cx: any update. At 1:15 PM."),
                          "Chethan Chowdry in #gold-cx")
-        self.assertEqual(actions.activity_summary("New message from Mohd Haider Raza in @Mohd Haider Raza: Hi. At 4:11 PM."),
-                         "DM from Mohd Haider Raza")
+        self.assertEqual(actions.activity_summary("New message from Jane Mary Doe in @Jane Mary Doe: Hi. At 4:11 PM."),
+                         "DM from Jane Mary Doe")
 
 
 class IslandAndTasks(unittest.TestCase):
